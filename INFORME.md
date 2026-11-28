@@ -8,7 +8,7 @@ El proyecto construye una consola de seguridad sobre una base bancaria ficticia 
 
 Sobre una única base se demuestran y verifican: matriz de protección con ACL y capacidades, mínimo privilegio efectivo (la aplicación no es `sysadmin` ni `db_owner`), permisos por columna, enmascaramiento dinámico y su inferencia por `WHERE`, inyección SQL comparada, auditoría a archivo con accesos denegados y escrituras de datos, TDE, cifrado por columna, frase de paso, Always Encrypted con la clave maestra fuera del motor, firma digital con cadena de CA, contraseñas PBKDF2, sesión persistida en la base con revocación global, y restauración verificada en otra instancia.
 
-**Resultado:** 27 pruebas automatizadas en verde (27/27 también en un contenedor limpio), las seis brechas de privilegios cerradas y dos de las seis limitaciones documentadas resueltas. El trabajo quedó en la rama `main`, con la documentación del repositorio actualizada.
+**Resultado:** 32 pruebas automatizadas en verde (32/32 en local; la última corrida en un contenedor limpio, todavía con 27 pruebas, también quedó en verde), las seis brechas de privilegios cerradas y dos de las seis limitaciones documentadas resueltas. El trabajo quedó en la rama `main`, con la documentación del repositorio actualizada.
 
 ## 1. Introducción
 
@@ -150,9 +150,9 @@ El arnés que produce estas cifras está versionado en `tools/mediciones/` (`med
 
 ### 6.4 Verificación automatizada
 
-27 pruebas contra la aplicación en memoria (`TestServer`) y el SQL Server real, en tres archivos: `ApiTests.cs` (20), `LimitacionesTests.cs` (5) y `AltasTests.cs` (2). Cubren login PBKDF2 y bloqueo, cookie `HttpOnly`, 401 sin token, permisos por columna, DDM real vs. enmascarado, descifrado permitido y denegado, TDE, firmas, XMLDSig con CA, inferencia, SQLi, auditoría con denegados y escrituras, metadatos del auditor, sesión entre procesos, revocación global y Always Encrypted.
+32 pruebas contra la aplicación en memoria (`TestServer`) y el SQL Server real, en tres archivos: `ApiTests.cs` (25), `LimitacionesTests.cs` (5) y `AltasTests.cs` (2). Cubren login PBKDF2 y bloqueo, cookie `HttpOnly`, 401 sin token, permisos por columna, DDM real vs. enmascarado, descifrado permitido y denegado, TDE, firmas, XMLDSig con CA, inferencia, SQLi, auditoría con denegados y escrituras, metadatos del auditor, sesión entre procesos, revocación global y Always Encrypted.
 
-Resultado: **27/27** en la instancia local y **27/27** en un contenedor limpio con `tools/verificar-ci-local.sh`. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Resultado: **32/32** en la instancia local. El mismo flujo en un contenedor limpio (`tools/verificar-ci-local.sh`) dio 27/27 en su última corrida registrada, antes de sumar las pruebas de catálogos, y no se repitió porque Docker no está disponible en este equipo. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
 
 ## 7. Discusión
 
@@ -181,7 +181,7 @@ Resultado: **27/27** en la instancia local y **27/27** en un contenedor limpio c
 | Secretos de demostración en los scripts (DMK, respaldo del certificado, cuentas) | Aceptable en laboratorio | Almacén de secretos y rotación |
 | Always Encrypted depende del almacén de certificados de Windows | No corre en Linux ni en la nube | Cambiar el proveedor a Azure Key Vault; columnas, CEK y app no cambian |
 | La CA de firma es local | No acredita identidad ante terceros | Emitir el certificado desde una CA reconocida |
-| La corrida remota del CI no llega a ejecutarse | El job no arranca en GitHub | Reactivar la cuenta; la lógica ya está validada en local (27/27) |
+| La corrida remota del CI no llega a ejecutarse | El job no arranca en GitHub | Reactivar la cuenta; la lógica ya está validada en local (27/27 en la última corrida) |
 
 Dos limitaciones que este informe listaba al principio quedaron cerradas al preparar la entrega:
 
@@ -206,7 +206,7 @@ El resultado es un sistema donde la pregunta «¿puede este usuario ver este dat
 
 ### 10.1 Reproducción
 
-1. Ejecutar `app/sql/01` a `18` como `sysadmin` (con `-I` y `-v AuditDir='C:\AuditLogs\BancoAndino\'`).
+1. Ejecutar `app/sql/01` a `20` como `sysadmin` (con `-I` y `-v AuditDir='C:\AuditLogs\BancoAndino\'`).
 2. Generar las claves del cliente: `pki/crear-pki.ps1` y `pki/crear-cmk.ps1`; luego `dotnet run --project tools/AeSetup`.
 3. Guardar la cadena de conexión en user-secrets y arrancar `dotnet run --project app` (`http://127.0.0.1:5080`).
 4. Verificar: `dotnet test`, `tools/verificar-ci-local.sh`, `tools/verificar-restauracion-otra-instancia.sh`.
@@ -219,11 +219,11 @@ Cuentas de demostración: `ana`, `luis`, `maria`, `sofia`, `admin` (claves PBKDF
 | Archivo | Aporte |
 | --- | --- |
 | `app/Program.cs` | Endpoints, autenticación, sesión, TLS, CSRF, XMLDSig |
-| `app/sql/01`–`18` | Modelo de seguridad completo |
+| `app/sql/01`–`20` | Modelo de seguridad completo |
 | `app/wwwroot/` | Consola: pantallas por rol |
 | `pki/` | CA raíz, certificado de firma y CMK |
 | `tools/` | `AeSetup`, verificaciones de restauración y CI, y el arnés de medición |
-| `tests/` | 27 pruebas xUnit |
+| `tests/` | 32 pruebas xUnit |
 | `README.md` | Puesta en marcha, mapa control → archivo y límites |
 | `DESARROLLO.md` | Historia del desarrollo, mediciones y decisiones |
 | `MATRIZ-DE-PROTECCION.md` | Sujetos × objetos, ACL y capacidades |
