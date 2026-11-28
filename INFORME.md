@@ -8,7 +8,7 @@ El proyecto construye una consola de seguridad sobre una base bancaria ficticia 
 
 Sobre una única base se demuestran y verifican: matriz de protección con ACL y capacidades, mínimo privilegio efectivo (la aplicación no es `sysadmin` ni `db_owner`), permisos por columna, enmascaramiento dinámico y su inferencia por `WHERE`, inyección SQL comparada, auditoría a archivo con accesos denegados y escrituras de datos, TDE, cifrado por columna, frase de paso, Always Encrypted con la clave maestra fuera del motor, firma digital con cadena de CA, contraseñas PBKDF2, sesión persistida en la base con revocación global, y restauración verificada en otra instancia.
 
-**Resultado:** 27 pruebas automatizadas en verde (27/27 también en un contenedor limpio), las seis brechas de privilegios cerradas y seis limitaciones documentadas resueltas. El trabajo quedó en la rama `main`, con la documentación del repositorio actualizada.
+**Resultado:** 27 pruebas automatizadas en verde (27/27 también en un contenedor limpio), las seis brechas de privilegios cerradas y dos de las seis limitaciones documentadas resueltas. El trabajo quedó en la rama `main`, con la documentación del repositorio actualizada.
 
 ## 1. Introducción
 
@@ -51,7 +51,7 @@ La solución tiene tres capas con una frontera de confianza explícita:
 | --- | --- | --- |
 | Cliente | `app/wwwroot` (HTML/CSS/JS) | Presenta el veredicto del motor; no decide permisos |
 | Aplicación | `app/Program.cs` | Autentica (PBKDF2), abre la conexión como `app_bancoandino`, suplanta al usuario, aplica TLS y CSRF, y expone la API |
-| Motor | 18 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones y firma |
+| Motor | 19 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones y firma |
 
 El proceso de la aplicación **no lee las tablas de negocio por su cuenta**: para cada consulta cambia de dominio con `EXECUTE AS USER` y deja que SQL Server conceda o niegue. Los chequeos de rol en el código quedan como defensa en profundidad, nunca como única barrera.
 
