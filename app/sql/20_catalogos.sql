@@ -63,6 +63,14 @@ IF OBJECT_ID('dbo.Permisos') IS NULL
     );
 GO
 
+IF OBJECT_ID('dbo.FuncionesMascara') IS NULL
+    CREATE TABLE dbo.FuncionesMascara
+    (
+        Funcion varchar(80) NOT NULL CONSTRAINT PK_FuncionesMascara PRIMARY KEY,
+        Orden   int         NOT NULL CONSTRAINT DF_FuncionesMascara_Orden DEFAULT (0)
+    );
+GO
+
 IF OBJECT_ID('dbo.Acciones') IS NULL
     CREATE TABLE dbo.Acciones
     (
@@ -145,6 +153,19 @@ BEGIN
 END
 GO
 
+-- Las funciones de enmascaramiento dinámico que la consola puede aplicar.
+IF NOT EXISTS (SELECT 1 FROM dbo.FuncionesMascara)
+BEGIN
+    INSERT dbo.FuncionesMascara (Funcion, Orden) VALUES
+        ('default()', 1),
+        ('email()', 2),
+        ('random(1, 9999)', 3),
+        ('partial(0,"XXXX-XXXX-XXXX-",4)', 4),
+        ('partial(0,"XXXX",4)', 5),
+        ('partial(2,"XXXXXXX",0)', 6);
+END
+GO
+
 -- ---------- formularios de alta ----------
 IF NOT EXISTS (SELECT 1 FROM dbo.AltasFormulario)
 BEGIN
@@ -179,6 +200,7 @@ GRANT SELECT ON dbo.TablasNegocio     TO app_bancoandino;
 GRANT SELECT ON dbo.ColumnasMascara    TO app_bancoandino;
 GRANT SELECT ON dbo.Permisos           TO app_bancoandino;
 GRANT SELECT ON dbo.Acciones           TO app_bancoandino;
+GRANT SELECT ON dbo.FuncionesMascara   TO app_bancoandino;
 GRANT SELECT ON dbo.AltasFormulario TO app_bancoandino;
 GRANT SELECT ON dbo.AltasCampos     TO app_bancoandino;
 GO
@@ -188,6 +210,7 @@ UNION ALL SELECT 'TablasNegocio', COUNT(*) FROM dbo.TablasNegocio
 UNION ALL SELECT 'ColumnasMascara', COUNT(*) FROM dbo.ColumnasMascara
 UNION ALL SELECT 'Permisos', COUNT(*) FROM dbo.Permisos
 UNION ALL SELECT 'Acciones', COUNT(*) FROM dbo.Acciones
+UNION ALL SELECT 'FuncionesMascara', COUNT(*) FROM dbo.FuncionesMascara
 UNION ALL SELECT 'AltasFormulario', COUNT(*) FROM dbo.AltasFormulario
 UNION ALL SELECT 'AltasCampos', COUNT(*) FROM dbo.AltasCampos;
 GO

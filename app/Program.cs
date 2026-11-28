@@ -73,15 +73,8 @@ var vidaAbsoluta = TimeSpan.FromHours(8);
 // acciones viven en tablas de catálogo (20_catalogos.sql). La aplicación las
 // consulta al motor: acá no queda ninguna lista que se pueda desincronizar.
 
-var funciones = new[]
-{
-    "default()",
-    "email()",
-    "random(1, 9999)",
-    "partial(0,\"XXXX-XXXX-XXXX-\",4)",
-    "partial(0,\"XXXX\",4)",
-    "partial(2,\"XXXXXXX\",0)"
-};
+// Las funciones de enmascaramiento también son catálogo: viven en el motor
+// (dbo.FuncionesMascara), no en este archivo.
 
 
 
@@ -111,6 +104,13 @@ async Task<List<string>> ColumnasMascaraAsync(string tabla)
     var filas = await ConsultaAsync(
         "SELECT Columna FROM dbo.ColumnasMascara WHERE Tabla = @t ORDER BY Orden;", ("@t", tabla));
     return filas.Select(f => (string)f["Columna"]!).ToList();
+}
+
+// Funciones de enmascaramiento dinámico que la consola puede aplicar.
+async Task<List<string>> FuncionesMascaraAsync()
+{
+    var filas = await ConsultaAsync("SELECT Funcion FROM dbo.FuncionesMascara ORDER BY Orden;");
+    return filas.Select(f => (string)f["Funcion"]!).ToList();
 }
 
 // La entrada existe en el catálogo indicado (acciones, permisos).
@@ -596,6 +596,7 @@ app.MapGet("/api/catalogos", async (HttpContext ctx) =>
         "SELECT Accion FROM dbo.Acciones ORDER BY Orden;");
     var columnasCat = await ConsultaAsync(
         "SELECT Tabla, Columna FROM dbo.ColumnasMascara ORDER BY Tabla, Orden;");
+    var funcionesCat = await FuncionesMascaraAsync();
 
     return Results.Ok(new
     {
@@ -611,7 +612,7 @@ app.MapGet("/api/catalogos", async (HttpContext ctx) =>
                 columnas = g.Select(c => (string)c["Columna"]!).ToList()
             })
             .ToList(),
-        funciones
+        funciones = funcionesCat
     });
 });
 
@@ -782,7 +783,7 @@ app.MapPost("/api/admin/mascara", async (MascaraDto dto, HttpContext ctx) =>
     if (!cols.Contains(dto.Columna ?? ""))
         return Results.BadRequest(new { error = "Tabla o columna no válida." });
 
-    if (!string.IsNullOrEmpty(dto.Funcion) && !funciones.Contains(dto.Funcion))
+    if (!string.IsNullOrEmpty(dto.Funcion) && !(await FuncionesMascaraAsync()).Contains(dto.Funcion))
         return Results.BadRequest(new { error = "Función de enmascaramiento no válida." });
 
     try
