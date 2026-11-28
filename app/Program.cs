@@ -69,14 +69,10 @@ var minutosBloqueo = 5;
 var vidaSesion = TimeSpan.FromMinutes(30);
 var vidaAbsoluta = TimeSpan.FromHours(8);
 
-// Las tablas de negocio, las columnas enmascarables, los permisos y las
-// acciones viven en tablas de catálogo (20_catalogos.sql). La aplicación las
-// consulta al motor: acá no queda ninguna lista que se pueda desincronizar.
-
-// Las funciones de enmascaramiento también son catálogo: viven en el motor
-// (dbo.FuncionesMascara), no en este archivo.
-
-
+// Todos los catálogos de la consola (tablas de negocio, columnas
+// enmascarables, permisos, acciones, funciones de máscara y los datos del
+// ejemplo de firma) viven en el motor: 20_catalogos.sql. La aplicación los
+// consulta, así que acá no queda ninguna lista que se pueda desincronizar.
 
 // Avisos en vivo: cada pestaña suscrita a /api/eventos recibe la tabla que
 // cambió. Vive en el proceso, que es quien sirve la consola.
@@ -104,13 +100,6 @@ async Task<List<string>> ColumnasMascaraAsync(string tabla)
     var filas = await ConsultaAsync(
         "SELECT Columna FROM dbo.ColumnasMascara WHERE Tabla = @t ORDER BY Orden;", ("@t", tabla));
     return filas.Select(f => (string)f["Columna"]!).ToList();
-}
-
-// Funciones de enmascaramiento dinámico que la consola puede aplicar.
-async Task<List<string>> FuncionesMascaraAsync()
-{
-    var filas = await ConsultaAsync("SELECT Funcion FROM dbo.FuncionesMascara ORDER BY Orden;");
-    return filas.Select(f => (string)f["Funcion"]!).ToList();
 }
 
 // La entrada existe en el catálogo indicado (acciones, permisos).
@@ -551,14 +540,15 @@ app.MapGet("/api/altas", async (HttpContext ctx) =>
     var s = await SesionDeAsync(ctx);
     if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
 
+    // El nombre real de la tabla viaja en la misma consulta: no hace falta
+    // traer el mapa aparte ni buscarlo después.
     var formularios = await ConsultaAsync(
-        "SELECT Tabla, ClaveId, Titulo, Singular FROM dbo.AltasFormulario ORDER BY Orden;");
+        @"SELECT f.Tabla, f.ClaveId, f.Titulo, f.Singular, ISNULL(t.TablaBD, '') AS TablaBD
+            FROM dbo.AltasFormulario f
+            LEFT JOIN dbo.TablasNegocio t ON t.Tabla = f.Tabla
+           ORDER BY f.Orden;");
     var campos = await ConsultaAsync(
         "SELECT Tabla, Campo, Etiqueta, Tipo, Ejemplo FROM dbo.AltasCampos ORDER BY Tabla, Orden;");
-    var mapaTablas = await ConsultaAsync(
-        "SELECT Tabla, TablaBD FROM dbo.TablasNegocio ORDER BY Orden;");
-    var nombres = mapaTablas.ToDictionary(
-        f => (string)f["Tabla"]!, f => (string)f["TablaBD"]!, StringComparer.OrdinalIgnoreCase);
 
     var altas = formularios.Select(f =>
     {
@@ -566,7 +556,7 @@ app.MapGet("/api/altas", async (HttpContext ctx) =>
         return new
         {
             tabla = tablaForm,
-            db = nombres.TryGetValue(tablaForm, out var nombreTabla) ? nombreTabla : "",
+            db = (string)f["TablaBD"]!,
             ruta = $"/api/{tablaForm}",
             titulo = f["Titulo"],
             singular = f["Singular"],
@@ -586,24 +576,30 @@ app.MapGet("/api/catalogos", async (HttpContext ctx) =>
     var s = await SesionDeAsync(ctx);
     if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
 
-    var tipos = await ConsultaAsync(
-        "SELECT Nombre FROM dbo.TiposTransaccion ORDER BY Orden;");
-    var tablasCat = await ConsultaAsync(
-        "SELECT Tabla FROM dbo.TablasNegocio ORDER BY Orden;");
-    var permisosCat = await ConsultaAsync(
-        "SELECT Permiso FROM dbo.Permisos ORDER BY Orden;");
-    var accionesCat = await ConsultaAsync(
-        "SELECT Accion FROM dbo.Acciones ORDER BY Orden;");
+    // Las cinco listas simples llegan en un solo viaje: cada fila dice a qué
+    // catálogo pertenece y se agrupa acá. Las máscaras van aparte porque son
+    // pares tabla/columna.
+    var filasCat = await ConsultaAsync(
+        @"SELECT 'tipos' AS catalogo, Nombre AS valor, Orden FROM dbo.TiposTransaccion
+          UNION ALL SELECT 'tablas',    Tabla,   Orden FROM dbo.TablasNegocio
+          UNION ALL SELECT 'permisos',  Permiso, Orden FROM dbo.Permisos
+          UNION ALL SELECT 'acciones',  Accion,  Orden FROM dbo.Acciones
+          UNION ALL SELECT 'funciones', Funcion, Orden FROM dbo.FuncionesMascara
+          ORDER BY catalogo, Orden, valor;");
     var columnasCat = await ConsultaAsync(
         "SELECT Tabla, Columna FROM dbo.ColumnasMascara ORDER BY Tabla, Orden;");
-    var funcionesCat = await FuncionesMascaraAsync();
+
+    List<string> Lista(string catalogo) => filasCat
+        .Where(f => (string)f["catalogo"]! == catalogo)
+        .Select(f => (string)f["valor"]!)
+        .ToList();
 
     return Results.Ok(new
     {
-        tiposTransaccion = tipos.Select(f => f["Nombre"]).ToList(),
-        tablas = tablasCat.Select(f => f["Tabla"]).ToList(),
-        permisos = permisosCat.Select(f => f["Permiso"]).ToList(),
-        acciones = accionesCat.Select(f => f["Accion"]).ToList(),
+        tiposTransaccion = Lista("tipos"),
+        tablas = Lista("tablas"),
+        permisos = Lista("permisos"),
+        acciones = Lista("acciones"),
         mascaras = columnasCat
             .GroupBy(c => (string)c["Tabla"]!)
             .Select(g => new
@@ -612,7 +608,7 @@ app.MapGet("/api/catalogos", async (HttpContext ctx) =>
                 columnas = g.Select(c => (string)c["Columna"]!).ToList()
             })
             .ToList(),
-        funciones = funcionesCat
+        funciones = Lista("funciones")
     });
 });
 
@@ -783,7 +779,8 @@ app.MapPost("/api/admin/mascara", async (MascaraDto dto, HttpContext ctx) =>
     if (!cols.Contains(dto.Columna ?? ""))
         return Results.BadRequest(new { error = "Tabla o columna no válida." });
 
-    if (!string.IsNullOrEmpty(dto.Funcion) && !(await FuncionesMascaraAsync()).Contains(dto.Funcion))
+    if (!string.IsNullOrEmpty(dto.Funcion) &&
+        !await ExisteEnCatalogoAsync("dbo.FuncionesMascara", "Funcion", dto.Funcion))
         return Results.BadRequest(new { error = "Función de enmascaramiento no válida." });
 
     try

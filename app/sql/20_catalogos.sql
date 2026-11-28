@@ -1,10 +1,12 @@
 /* =========================================================
    Catálogos de la consola - BancoAndino
-   Lo que la consola mostraba escrito en el HTML y en app.js
-   (tipos de transacción y la definición de los formularios de
-   alta) vive ahora en el motor. La aplicación solo lee estas
+   Todo lo que la consola mostraba escrito en el HTML, en app.js
+   o en Program.cs vive ahora acá: tipos de transacción, tablas
+   de negocio, columnas enmascarables, permisos, acciones,
+   funciones de máscara, el ejemplo que firma /api/firma/xmldsig
+   y los formularios de alta. La aplicación solo lee estas
    tablas: no queda ningún cliente, empleado ni tipo de
-   operación fijo en el frontend.
+   operación fijo en el frontend ni en el servidor.
 
    La nómina de prueba no se guarda acá: se lee de
    dbo.UsuariosApp (usuario y rol), que solo tiene el hash
@@ -126,7 +128,7 @@ BEGIN
 END
 GO
 
--- ---------- tablas, columnas enmascarables, permisos y acciones ----------
+-- ---------- tablas, columnas enmascarables, permisos, acciones y funciones ----------
 IF NOT EXISTS (SELECT 1 FROM dbo.TablasNegocio)
 BEGIN
     INSERT dbo.TablasNegocio (Tabla, TablaBD, Orden) VALUES
@@ -220,8 +222,8 @@ GRANT SELECT ON dbo.Permisos           TO app_bancoandino;
 GRANT SELECT ON dbo.Acciones           TO app_bancoandino;
 GRANT SELECT ON dbo.FuncionesMascara   TO app_bancoandino;
 GRANT SELECT ON dbo.XmlDsigEjemplo     TO app_bancoandino;
-GRANT SELECT ON dbo.AltasFormulario TO app_bancoandino;
-GRANT SELECT ON dbo.AltasCampos     TO app_bancoandino;
+GRANT SELECT ON dbo.AltasFormulario    TO app_bancoandino;
+GRANT SELECT ON dbo.AltasCampos        TO app_bancoandino;
 GO
 
 SELECT 'TiposTransaccion' AS catalogo, COUNT(*) AS filas FROM dbo.TiposTransaccion
