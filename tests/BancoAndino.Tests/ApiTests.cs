@@ -420,4 +420,105 @@ public class ApiTests : IClassFixture<Fabrica>
         Assert.Equal(229, cuerpo.GetProperty("numero").GetInt32());
         Assert.False(cuerpo.TryGetProperty("filas", out _));
     }
+
+    // ---------- catálogos: la API contra las tablas del motor ----------
+
+    private async Task<List<string>> ListaAsync(string sql)
+    {
+        await using var cn = new SqlConnection(Cadena());
+        await cn.OpenAsync();
+        await using var cmd = new SqlCommand(sql, cn);
+        await using var rd = await cmd.ExecuteReaderAsync();
+        var lista = new List<string>();
+        while (await rd.ReadAsync()) lista.Add(rd.GetString(0));
+        return lista;
+    }
+
+    private static List<string> Textos(JsonElement cuerpo, string propiedad)
+        => cuerpo.GetProperty(propiedad).EnumerateArray()
+            .Select(e => e.GetString()!).ToList();
+
+    [Theory]
+    [InlineData("/api/catalogos")]
+    [InlineData("/api/altas")]
+    public async Task Los_catalogos_sin_sesion_responden_401(string ruta)
+    {
+        var anonimo = _fabrica.CreateClient();
+        var r = await anonimo.GetAsync(ruta);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+    }
+
+    [Fact]
+    public async Task Catalogos_devuelve_las_mismas_filas_que_las_tablas_y_en_orden_de_Orden()
+    {
+        var c = await ClienteConAsync(_fabrica, "ana", "Cajero_Ana_2027#");
+        var cat = await JsonAsync(await c.GetAsync("/api/catalogos"));
+
+        // Cada lista de la API es, valor por valor y en el mismo orden, lo que
+        // devuelve la tabla con ORDER BY Orden.
+        Assert.Equal(await ListaAsync("SELECT Nombre FROM dbo.TiposTransaccion ORDER BY Orden;"),
+            Textos(cat, "tiposTransaccion"));
+        Assert.Equal(await ListaAsync("SELECT Tabla FROM dbo.TablasNegocio ORDER BY Orden;"),
+            Textos(cat, "tablas"));
+        Assert.Equal(await ListaAsync("SELECT Permiso FROM dbo.Permisos ORDER BY Orden;"),
+            Textos(cat, "permisos"));
+        Assert.Equal(await ListaAsync("SELECT Accion FROM dbo.Acciones ORDER BY Orden;"),
+            Textos(cat, "acciones"));
+        Assert.Equal(await ListaAsync("SELECT Funcion FROM dbo.FuncionesMascara ORDER BY Orden;"),
+            Textos(cat, "funciones"));
+
+        // Las máscaras llegan agrupadas por tabla; se comparan como pares
+        // tabla.columna en el orden del catálogo.
+        var mascaras = cat.GetProperty("mascaras").EnumerateArray()
+            .SelectMany(m => m.GetProperty("columnas").EnumerateArray()
+                .Select(col => m.GetProperty("tabla").GetString() + "." + col.GetString()))
+            .ToList();
+        Assert.Equal(
+            await ListaAsync("SELECT Tabla + '.' + Columna FROM dbo.ColumnasMascara ORDER BY Tabla, Orden;"),
+            mascaras);
+    }
+
+    [Fact]
+    public async Task Altas_devuelve_los_formularios_del_catalogo_y_sus_campos_en_orden_de_Orden()
+    {
+        var c = await ClienteConAsync(_fabrica, "ana", "Cajero_Ana_2027#");
+        var cuerpo = await JsonAsync(await c.GetAsync("/api/altas"));
+        var altas = cuerpo.GetProperty("altas").EnumerateArray().ToList();
+
+        // Los formularios salen en el orden de AltasFormulario, no en el que
+        // devuelva el motor al azar.
+        var tablas = await ListaAsync("SELECT Tabla FROM dbo.AltasFormulario ORDER BY Orden;");
+        Assert.Equal(tablas, altas.Select(a => a.GetProperty("tabla").GetString()!).ToList());
+
+        for (var i = 0; i < altas.Count; i++)
+        {
+            var alta = altas[i];
+            var tabla = tablas[i];
+
+            Assert.Equal("/api/" + tabla, alta.GetProperty("ruta").GetString());
+
+            // Encabezado: título, singular, clave y nombre real de la tabla
+            // salen de AltasFormulario y TablasNegocio.
+            var cabecera = await ListaAsync(
+                "SELECT f.Titulo + '|' + f.Singular + '|' + f.ClaveId + '|' + ISNULL(t.TablaBD, '') " +
+                "FROM dbo.AltasFormulario f LEFT JOIN dbo.TablasNegocio t ON t.Tabla = f.Tabla " +
+                $"WHERE f.Tabla = N'{tabla}';");
+            Assert.Equal(cabecera.Single(), string.Join("|",
+                alta.GetProperty("titulo").GetString(),
+                alta.GetProperty("singular").GetString(),
+                alta.GetProperty("id").GetString(),
+                alta.GetProperty("db").GetString()));
+
+            // Campos: [campo, etiqueta, tipo, ejemplo] en el orden de AltasCampos.
+            var camposBd = await ListaAsync(
+                "SELECT Campo + '|' + Etiqueta + '|' + Tipo + '|' + Ejemplo FROM dbo.AltasCampos " +
+                $"WHERE Tabla = N'{tabla}' ORDER BY Orden;");
+            var camposApi = alta.GetProperty("campos").EnumerateArray()
+                .Select(campo => string.Join("|",
+                    campo[0].GetString(), campo[1].GetString(), campo[2].GetString(), campo[3].GetString()))
+                .ToList();
+            Assert.Equal(camposBd, camposApi);
+        }
+    }
 }
