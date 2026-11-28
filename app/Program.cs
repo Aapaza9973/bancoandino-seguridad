@@ -956,6 +956,19 @@ app.MapGet("/api/firma/xmldsig", async (HttpContext ctx) =>
     var s = await SesionDeAsync(ctx);
     if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
 
+    // Los datos de la transacción de ejemplo son catálogo: salen del motor.
+    var ejemplo = await ConsultaAsync(
+        "SELECT TOP 1 ClienteID, Monto, Tipo FROM dbo.XmlDsigEjemplo ORDER BY EjemploID;");
+    if (ejemplo.Count == 0)
+        return Results.Json(new { error = "Falta el ejemplo de firma en el catálogo." }, statusCode: 503);
+
+    var filaEjemplo = ejemplo[0];
+    var clienteId = Convert.ToInt32(filaEjemplo["ClienteID"])
+        .ToString(System.Globalization.CultureInfo.InvariantCulture);
+    var montoEjemplo = Convert.ToDecimal(filaEjemplo["Monto"])
+        .ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+    var tipoEjemplo = (string)filaEjemplo["Tipo"]!;
+
     var id = "TX-" + Guid.NewGuid().ToString("N")[..12];
     var doc = new XmlDocument { PreserveWhitespace = true };
     var raiz = doc.CreateElement("Transaccion");
@@ -963,9 +976,9 @@ app.MapGet("/api/firma/xmldsig", async (HttpContext ctx) =>
     foreach (var (etiqueta, valor) in new[]
     {
         ("Referencia", id),
-        ("ClienteID", "1"),
-        ("Monto", "15420.50"),
-        ("Tipo", "TRANSFERENCIA"),
+        ("ClienteID", clienteId),
+        ("Monto", montoEjemplo),
+        ("Tipo", tipoEjemplo),
         ("Fecha", DateTime.UtcNow.ToString("s"))
     })
     {

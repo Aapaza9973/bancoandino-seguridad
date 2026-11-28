@@ -79,6 +79,17 @@ IF OBJECT_ID('dbo.Acciones') IS NULL
     );
 GO
 
+-- Datos de la transacción de ejemplo que /api/firma/xmldsig firma y verifica.
+IF OBJECT_ID('dbo.XmlDsigEjemplo') IS NULL
+    CREATE TABLE dbo.XmlDsigEjemplo
+    (
+        EjemploID int            NOT NULL CONSTRAINT PK_XmlDsigEjemplo PRIMARY KEY,
+        ClienteID int            NOT NULL,
+        Monto     decimal(18, 2) NOT NULL,
+        Tipo      nvarchar(30)   NOT NULL
+    );
+GO
+
 IF OBJECT_ID('dbo.AltasFormulario') IS NULL
     CREATE TABLE dbo.AltasFormulario
     (
@@ -166,6 +177,13 @@ BEGIN
 END
 GO
 
+IF NOT EXISTS (SELECT 1 FROM dbo.XmlDsigEjemplo)
+BEGIN
+    INSERT dbo.XmlDsigEjemplo (EjemploID, ClienteID, Monto, Tipo) VALUES
+        (1, 1, 15420.50, N'TRANSFERENCIA');
+END
+GO
+
 -- ---------- formularios de alta ----------
 IF NOT EXISTS (SELECT 1 FROM dbo.AltasFormulario)
 BEGIN
@@ -201,6 +219,7 @@ GRANT SELECT ON dbo.ColumnasMascara    TO app_bancoandino;
 GRANT SELECT ON dbo.Permisos           TO app_bancoandino;
 GRANT SELECT ON dbo.Acciones           TO app_bancoandino;
 GRANT SELECT ON dbo.FuncionesMascara   TO app_bancoandino;
+GRANT SELECT ON dbo.XmlDsigEjemplo     TO app_bancoandino;
 GRANT SELECT ON dbo.AltasFormulario TO app_bancoandino;
 GRANT SELECT ON dbo.AltasCampos     TO app_bancoandino;
 GO
@@ -211,6 +230,7 @@ UNION ALL SELECT 'ColumnasMascara', COUNT(*) FROM dbo.ColumnasMascara
 UNION ALL SELECT 'Permisos', COUNT(*) FROM dbo.Permisos
 UNION ALL SELECT 'Acciones', COUNT(*) FROM dbo.Acciones
 UNION ALL SELECT 'FuncionesMascara', COUNT(*) FROM dbo.FuncionesMascara
+UNION ALL SELECT 'XmlDsigEjemplo', COUNT(*) FROM dbo.XmlDsigEjemplo
 UNION ALL SELECT 'AltasFormulario', COUNT(*) FROM dbo.AltasFormulario
 UNION ALL SELECT 'AltasCampos', COUNT(*) FROM dbo.AltasCampos;
 GO
