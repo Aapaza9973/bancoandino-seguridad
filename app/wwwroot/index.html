@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Banco Andino · Consola de seguridad</title>
-  <link rel="stylesheet" href="styles.css?v=22" />
+  <link rel="stylesheet" href="styles.css?v=23" />
 </head>
 <body>
   <!-- Acceso: formulario y nómina de prueba sobre una misma hoja -->
@@ -42,17 +42,17 @@
 
       <aside class="nomina">
         <h2>Usuarios de prueba</h2>
-        <p class="nota">Cada uno entra con un principal de base distinto. Claves rotadas.</p>
+        <p class="nota">Cada uno entra con un principal de base distinto. Las claves de demostración están en el README: la consola no las muestra.</p>
 
         <table>
           <thead>
-            <tr><th>Usuario</th><th>Clave</th><th>Rol</th></tr>
+            <tr><th>Usuario</th><th>Nombre</th><th>Rol</th></tr>
           </thead>
-          <!-- La nómina y las claves salen de una tabla del motor; el HTML no las guarda. -->
+          <!-- Usuario y rol salen de la tabla de usuarios del motor, que solo guarda el hash. -->
           <tbody id="nomina-usuarios"></tbody>
         </table>
 
-        <p class="nota pie" id="nomina-nota"></p>
+        <p class="nota pie">El cajero ve datos enmascarados · riesgos tiene UNMASK · auditor audita sin administrar · el DBA administra.</p>
       </aside>
     </div>
   </section>
@@ -79,6 +79,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=22"></script>
+  <script src="app.js?v=23"></script>
 </body>
 </html>

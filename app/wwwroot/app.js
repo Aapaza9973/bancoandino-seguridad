@@ -1366,10 +1366,8 @@ async function pintarNomina() {
   try {
     const { usuarios } = await api("/api/demo/usuarios");
     tabla.innerHTML = usuarios
-      .map((u) => `<tr><td class="mono">${esc(u.Usuario)}</td><td class="mono">${esc(u.Clave)}</td><td>${esc(u.Rol)}</td></tr>`)
+      .map((u) => `<tr><td class="mono">${esc(u.Usuario)}</td><td>${esc(u.NombreCompleto ?? "")}</td><td>${esc(u.Rol)}</td></tr>`)
       .join("");
-    const notas = usuarios.filter((u) => u.Nota).map((u) => `${u.Usuario} ${u.Nota}`);
-    if (notas.length) $("#nomina-nota").textContent = notas.join(" · ");
   } catch {
     tabla.innerHTML = `<tr><td colspan="3" class="nulo">No se pudo leer la nómina de la base.</td></tr>`;
   }

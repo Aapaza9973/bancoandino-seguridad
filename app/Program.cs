@@ -519,11 +519,15 @@ app.MapGet("/api/clientes/lista", async (HttpContext ctx) =>
 });
 
 // Los catálogos que antes estaban escritos en el HTML salen de tablas del
-// motor: usuarios de prueba, tipos de transacción y formularios de alta.
+// motor: tipos de transacción y formularios de alta.
+//
+// La nómina de la pantalla de acceso se lee de dbo.UsuariosApp: usuario, nombre
+// y rol. La tabla solo guarda el hash PBKDF2, así que no hay ninguna clave que
+// servir, ni en claro ni fuera de una sesión.
 app.MapGet("/api/demo/usuarios", async () =>
 {
     var filas = await ConsultaAsync(
-        "SELECT Usuario, Clave, Rol, Nota FROM dbo.UsuariosDemo ORDER BY Usuario;");
+        "SELECT Usuario, NombreCompleto, Rol FROM dbo.UsuariosApp WHERE Activo = 1 ORDER BY Usuario;");
     return Results.Ok(new { usuarios = filas });
 });
 

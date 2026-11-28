@@ -1,10 +1,14 @@
 /* =========================================================
    Catálogos de la consola - BancoAndino
    Lo que la consola mostraba escrito en el HTML y en app.js
-   (usuarios de prueba, tipos de transacción y la definición de
-   los formularios de alta) vive ahora en el motor. La
-   aplicación solo lee estas tablas: no queda ningún cliente,
-   empleado ni tipo de operación fijo en el frontend.
+   (tipos de transacción y la definición de los formularios de
+   alta) vive ahora en el motor. La aplicación solo lee estas
+   tablas: no queda ningún cliente, empleado ni tipo de
+   operación fijo en el frontend.
+
+   La nómina de prueba no se guarda acá: se lee de
+   dbo.UsuariosApp (usuario y rol), que solo tiene el hash
+   PBKDF2. Ninguna tabla de catálogo almacena claves.
 
    Idempotente: se puede reejecutar sin duplicar filas.
    En Windows, ejecutar con:  sqlcmd -f 65001 -i 20_catalogos.sql
@@ -14,14 +18,11 @@
 USE BancoAndino;
 GO
 
-IF OBJECT_ID('dbo.UsuariosDemo') IS NULL
-    CREATE TABLE dbo.UsuariosDemo
-    (
-        Usuario varchar(30)   NOT NULL CONSTRAINT PK_UsuariosDemo PRIMARY KEY,
-        Clave   varchar(60)   NOT NULL,
-        Rol     varchar(30)   NOT NULL,
-        Nota    nvarchar(120) NULL
-    );
+-- La versión anterior de este script guardaba la nómina con sus claves en
+-- texto plano. Se elimina: la nómina se lee de dbo.UsuariosApp, que solo
+-- guarda el hash PBKDF2, y la consola no muestra claves.
+IF OBJECT_ID('dbo.UsuariosDemo') IS NOT NULL
+    DROP TABLE dbo.UsuariosDemo;
 GO
 
 IF OBJECT_ID('dbo.TiposTransaccion') IS NULL
@@ -56,18 +57,6 @@ IF OBJECT_ID('dbo.AltasCampos') IS NULL
         Orden    int          NOT NULL CONSTRAINT DF_AltasCampos_Orden DEFAULT (0),
         CONSTRAINT PK_AltasCampos PRIMARY KEY (Tabla, Campo)
     );
-GO
-
--- ---------- usuarios de prueba ----------
-IF NOT EXISTS (SELECT 1 FROM dbo.UsuariosDemo)
-BEGIN
-    INSERT dbo.UsuariosDemo (Usuario, Clave, Rol, Nota) VALUES
-        ('ana',   'Cajero_Ana_2027#',    'Cajero',     N've datos enmascarados'),
-        ('admin', 'Dba_Admin_2027#',     'DBA',        NULL),
-        ('luis',  'Super_Luis_2027#',    'Supervisor', NULL),
-        ('maria', 'Riesgos_Maria_2027#', 'Riesgos',    N'tiene UNMASK'),
-        ('sofia', 'Auditoria_Sofia_2027#', 'Auditor',  N'audita sin administrar');
-END
 GO
 
 -- ---------- tipos de transacción ----------
@@ -110,14 +99,12 @@ GO
 -- ---------- lectura para la aplicación ----------
 -- La consola lee los catálogos con su propia cuenta; los roles siguen sin
 -- verlos porque la app no suplanta a nadie para esta consulta.
-GRANT SELECT ON dbo.UsuariosDemo    TO app_bancoandino;
 GRANT SELECT ON dbo.TiposTransaccion TO app_bancoandino;
 GRANT SELECT ON dbo.AltasFormulario TO app_bancoandino;
 GRANT SELECT ON dbo.AltasCampos     TO app_bancoandino;
 GO
 
-SELECT 'UsuariosDemo' AS catalogo, COUNT(*) AS filas FROM dbo.UsuariosDemo
-UNION ALL SELECT 'TiposTransaccion', COUNT(*) FROM dbo.TiposTransaccion
+SELECT 'TiposTransaccion' AS catalogo, COUNT(*) AS filas FROM dbo.TiposTransaccion
 UNION ALL SELECT 'AltasFormulario', COUNT(*) FROM dbo.AltasFormulario
 UNION ALL SELECT 'AltasCampos', COUNT(*) FROM dbo.AltasCampos;
 GO
