@@ -1,4 +1,4 @@
-const state = { sesion: null };
+const state = { sesion: null, catalogos: null, altas: [] };
 let avisoAdmin = "";
 let enVivo = null;        // EventSource de /api/eventos
 let suscripcion = null;   // vista actual: qué tablas escucha y qué hacer al cambiar
@@ -60,6 +60,14 @@ async function iniciar() {
     return;
   }
   const s = state.sesion;
+  // Catálogos y formularios vienen del motor: el frontend no guarda datos del banco.
+  try {
+    state.catalogos = await api("/api/catalogos");
+    state.altas = (await api("/api/altas")).altas || [];
+  } catch {
+    state.catalogos = null;
+    state.altas = [];
+  }
   $("#login").hidden = true;
   $("#app").hidden = false;
   $("#chip-usuario").textContent = `${s.nombre} · ${s.rol}`;
@@ -152,7 +160,7 @@ async function vistaResumen() {
     </div>
     <div class="card">
       <h3>Cómo probarlo</h3>
-      <p class="muted">Entra con <b>ana</b> y compara la tarjeta y el saldo; luego con <b>maria</b> (UNMASK) y con <b>sofia</b> (todo enmascarado, sin administración). Con <b>admin</b> puedes cambiar permisos y máscaras y ver el efecto al instante.</p>
+      <p class="muted">Entra con un cajero y compara la tarjeta y el saldo; luego con riesgos (UNMASK) y con el auditor (todo enmascarado, sin administración). Con el DBA puedes cambiar permisos y máscaras y ver el efecto al instante.</p>
     </div>`;
 
   // Un cambio de permisos o de máscaras cambia el contexto de esta sesión.
@@ -178,7 +186,7 @@ async function opcionesClientes() {
 
 async function vistaTabla(tabla) {
   suspenderEnVivo();
-  const def = altasDef[tabla];
+  const def = state.altas.find((a) => a.tabla === tabla);
   $("#vista").innerHTML = `<div class="card"><p class="muted">Consultando ${esc(tabla)}…</p></div>`;
 
   const marco = (d) => {
@@ -528,10 +536,10 @@ async function vistaAe() {
       <h3>Guardar un cliente cifrado</h3>
       <p class="muted">El INSERT viaja con los parámetros ya cifrados por el driver.</p>
       <div class="fichas">
-        <div class="campo"><label for="ae-ci">CI</label><input id="ae-ci" placeholder="1122334" maxlength="9" /></div>
-        <div class="campo"><label for="ae-nombre">Nombre</label><input id="ae-nombre" placeholder="Cliente Always Encrypted" /></div>
+        <div class="campo"><label for="ae-ci">CI</label><input id="ae-ci" placeholder="cédula del cliente" maxlength="9" /></div>
+        <div class="campo"><label for="ae-nombre">Nombre</label><input id="ae-nombre" placeholder="nombre del cliente" /></div>
         <div class="campo"><label for="ae-saldo">Saldo</label><input id="ae-saldo" type="number" step="0.01" min="0" value="1000" /></div>
-        <div class="campo"><label for="ae-tarjeta">Tarjeta</label><input id="ae-tarjeta" placeholder="4532-0000-0000-9999" /></div>
+        <div class="campo"><label for="ae-tarjeta">Tarjeta</label><input id="ae-tarjeta" placeholder="número de tarjeta" /></div>
         <div class="campo"><button class="primary mini" id="ae-guardar">Guardar cifrado</button></div>
       </div>
       <p class="muted" id="ae-msg" style="margin-top: 8px"></p>
@@ -579,7 +587,7 @@ async function vistaAe() {
   });
 
   // Un alta desde otra pestaña refresca las dos tablas de la vista.
-  enVivoEscuchar(["dbo.ClientesAE"], () => vistaAe());
+  enVivoEscuchar([d.tabla], () => vistaAe());
 }
 
 async function vistaAdmin() {
@@ -592,9 +600,13 @@ async function vistaAdmin() {
     return;
   }
 
+  // Las listas de esta vista salen del motor y de sus catálogos: nada fijo acá.
+  const cat = state.catalogos || {};
+  const mascaras = cat.mascaras || [];
+  const opcionesColumnas = (cols) => cols.map((c) => `<option>${esc(c)}</option>`).join("");
   const opcionesPrincipal = d.usuarios.map((u) => `<option value="${esc(u.principal)}">${esc(u.principal)}</option>`).join("");
-  const opcionesTabla = ["clientes", "transacciones", "empleados"]
-    .map((t) => `<option value="${t}">${t}</option>`)
+  const opcionesTabla = (cat.tablas || [])
+    .map((t) => `<option value="${esc(t)}">${esc(t)}</option>`)
     .join("");
 
   $("#vista").innerHTML = `
@@ -622,23 +634,16 @@ async function vistaAdmin() {
       <div class="fichas">
         <div class="campo">
           <label for="m-tabla">Tabla</label>
-          <select id="m-tabla"><option value="Clientes">Clientes</option><option value="Empleados">Empleados</option></select>
+          <select id="m-tabla">${mascaras.map((m) => `<option value="${esc(m.tabla)}">${esc(m.tabla)}</option>`).join("")}</select>
         </div>
         <div class="campo">
           <label for="m-columna">Columna</label>
-          <select id="m-columna">
-            ${["NumeroTarjeta", "Email", "Telefono", "SaldoCuenta", "CI"].map((c) => `<option>${c}</option>`).join("")}
-          </select>
+          <select id="m-columna">${opcionesColumnas(mascaras[0] ? mascaras[0].columnas : [])}</select>
         </div>
         <div class="campo">
           <label for="m-funcion">Función</label>
           <select id="m-funcion">
-            <option value="default()">default()</option>
-            <option value="email()">email()</option>
-            <option value="partial(0,&quot;XXXX-XXXX-XXXX-&quot;,4)">partial tarjeta</option>
-            <option value="partial(0,&quot;XXXX&quot;,4)">partial últimos 4</option>
-            <option value="partial(2,&quot;XXXXXXX&quot;,0)">partial primeros 2</option>
-            <option value="random(1, 9999)">random(1,9999)</option>
+            ${(cat.funciones || []).map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("")}
           </select>
         </div>
         <div class="campo">
@@ -661,11 +666,11 @@ async function vistaAdmin() {
         </div>
         <div class="campo">
           <label for="p-permiso">Permiso</label>
-          <select id="p-permiso"><option>SELECT</option><option>INSERT</option><option>UPDATE</option><option>DELETE</option></select>
+          <select id="p-permiso">${(cat.permisos || []).map((p) => `<option>${esc(p)}</option>`).join("")}</select>
         </div>
         <div class="campo">
           <label for="p-accion">Acción</label>
-          <select id="p-accion"><option>GRANT</option><option>DENY</option><option>REVOKE</option></select>
+          <select id="p-accion">${(cat.acciones || []).map((a) => `<option>${esc(a)}</option>`).join("")}</select>
         </div>
         <div class="campo">
           <button class="primary mini" id="p-aplicar">Ejecutar</button>
@@ -730,11 +735,17 @@ async function vistaAdmin() {
 
     <div class="card">
       <h3>Sesiones</h3>
-      <p class="muted">${esc(d.sesiones ?? 0)} sesiones vigentes en <span class="mono">dbo.SesionesApp</span>. Se guarda el SHA-256 del token, no el token. La revocación alcanza a cualquier proceso o nodo.</p>
+      <p class="muted">${esc(d.sesiones ?? 0)} sesiones vigentes en la tabla de sesiones del motor. Se guarda el SHA-256 del token, no el token. La revocación alcanza a cualquier proceso o nodo.</p>
       <button class="ghost" id="btn-revocar">Revocar todas las sesiones</button>
     </div>`;
 
   const anunciar = (t) => { avisoAdmin = t; };
+
+  // La columna depende de la tabla elegida; las dos listas salen del motor.
+  $("#m-tabla").addEventListener("change", () => {
+    const m = mascaras.find((x) => x.tabla === $("#m-tabla").value);
+    $("#m-columna").innerHTML = opcionesColumnas(m ? m.columnas : []);
+  });
 
   $("#m-aplicar").addEventListener("click", async () => {
     try {
@@ -946,8 +957,9 @@ async function vistaFirma() {
         <div class="campo">
           <label for="f-tipo">Tipo</label>
           <select id="f-tipo">
-            <option>Transferencia</option><option>Deposito</option>
-            <option>Retiro</option><option>Pago servicio</option>
+            ${(state.catalogos && state.catalogos.tiposTransaccion ? state.catalogos.tiposTransaccion : [])
+              .map((t) => `<option>${esc(t)}</option>`)
+              .join("")}
           </select>
         </div>
         <div class="campo">
@@ -1044,7 +1056,7 @@ async function vistaFirma() {
 
   // Un solo camino para releer: el aviso de /api/eventos. Se repinta la tabla
   // y nada más, así el formulario conserva lo que estabas escribiendo.
-  enVivoEscuchar(["dbo.TransaccionesFirmadas"], async () => {
+  enVivoEscuchar([d.tabla], async () => {
     let fresco;
     try { fresco = await api("/api/firma"); } catch { return; }
     const caja = $("#f-docs");
@@ -1171,7 +1183,7 @@ async function vistaColumnas() {
         </div>
         <div class="campo">
           <label for="k-numero">Número de tarjeta</label>
-          <input id="k-numero" placeholder="4532-1122-3344-5566" />
+          <input id="k-numero" placeholder="número de tarjeta" />
         </div>
         <div class="campo">
           <label for="k-cvv">CVV</label>
@@ -1253,7 +1265,7 @@ async function vistaColumnas() {
 
   // Un solo camino para releer: el aviso de /api/eventos. Se repinta la tabla
   // de tarjetas y el formulario queda con lo que estabas escribiendo.
-  enVivoEscuchar(["dbo.TarjetasCifradas"], async () => {
+  enVivoEscuchar([d.tabla], async () => {
     let fresco;
     try { fresco = await api("/api/columnas"); } catch { return; }
     const caja = $("#k-tarjetas");
@@ -1267,39 +1279,8 @@ async function vistaColumnas() {
 }
 
 /* ---------------- altas dentro de las vistas de tabla ---------------- */
-const altasDef = {
-  clientes: {
-    tabla: "clientes",
-    db: "dbo.Clientes",
-    ruta: "/api/clientes",
-    titulo: "Nuevo cliente",
-    singular: "cliente",
-    id: "clienteId",
-    campos: [
-      ["nombre", "Nombre", "text", "Ana Quispe"],
-      ["ci", "CI", "text", "1122334"],
-      ["email", "Email", "email", "ana@correo.bo"],
-      ["telefono", "Teléfono", "text", "71234567"],
-      ["tarjeta", "Tarjeta", "text", "4532-0000-0000-9999"],
-      ["saldo", "Saldo", "number", "0"],
-    ],
-  },
-  empleados: {
-    tabla: "empleados",
-    db: "dbo.Empleados",
-    ruta: "/api/empleados",
-    titulo: "Nuevo empleado",
-    singular: "empleado",
-    id: "empleadoId",
-    campos: [
-      ["nombre", "Nombre", "text", "Carlos Flores"],
-      ["ci", "CI", "text", "1122334"],
-      ["cargo", "Cargo", "text", "Cajero"],
-      ["salario", "Salario", "number", "4800"],
-      ["email", "Email corporativo", "email", "c.flores@bancoandino.bo"],
-    ],
-  },
-};
+// Los formularios de alta (campos, etiquetas y ejemplos) llegan de /api/altas,
+// que los lee de las tablas de catálogo del motor.
 
 // Una sola conexión por pestaña. Cada vista declara qué tablas le importan y
 // qué hacer cuando cambian, así lo que se muestra se relee de la base.
@@ -1378,5 +1359,22 @@ function formularioAlta(def) {
     </div>`;
 }
 
+/* ---------------- nómina de prueba (desde el motor) ---------------- */
+async function pintarNomina() {
+  const tabla = $("#nomina-usuarios");
+  if (!tabla) return;
+  try {
+    const { usuarios } = await api("/api/demo/usuarios");
+    tabla.innerHTML = usuarios
+      .map((u) => `<tr><td class="mono">${esc(u.Usuario)}</td><td class="mono">${esc(u.Clave)}</td><td>${esc(u.Rol)}</td></tr>`)
+      .join("");
+    const notas = usuarios.filter((u) => u.Nota).map((u) => `${u.Usuario} ${u.Nota}`);
+    if (notas.length) $("#nomina-nota").textContent = notas.join(" · ");
+  } catch {
+    tabla.innerHTML = `<tr><td colspan="3" class="nulo">No se pudo leer la nómina de la base.</td></tr>`;
+  }
+}
+
 /* ---------------- inicio ---------------- */
+pintarNomina();
 iniciar();

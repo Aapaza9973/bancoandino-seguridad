@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Banco Andino · Consola de seguridad</title>
-  <link rel="stylesheet" href="styles.css?v=20" />
+  <link rel="stylesheet" href="styles.css?v=22" />
 </head>
 <body>
   <!-- Acceso: formulario y nómina de prueba sobre una misma hoja -->
@@ -28,7 +28,7 @@
 
         <form id="form-login" autocomplete="off">
           <label for="usuario">Usuario</label>
-          <input id="usuario" name="usuario" placeholder="ana" required />
+          <input id="usuario" name="usuario" placeholder="usuario" required />
 
           <label for="password">Contraseña</label>
           <input id="password" name="password" type="password" placeholder="••••••••" required />
@@ -48,18 +48,11 @@
           <thead>
             <tr><th>Usuario</th><th>Clave</th><th>Rol</th></tr>
           </thead>
-          <tbody>
-            <tr><td class="mono">ana</td><td class="mono">Cajero_Ana_2027#</td><td>Cajero</td></tr>
-            <tr><td class="mono">luis</td><td class="mono">Super_Luis_2027#</td><td>Supervisor</td></tr>
-            <tr><td class="mono">maria</td><td class="mono">Riesgos_Maria_2027#</td><td>Riesgos</td></tr>
-            <tr><td class="mono">sofia</td><td class="mono">Auditoria_Sofia_2027#</td><td>Auditor</td></tr>
-            <tr><td class="mono">admin</td><td class="mono">Dba_Admin_2027#</td><td>DBA</td></tr>
-          </tbody>
+          <!-- La nómina y las claves salen de una tabla del motor; el HTML no las guarda. -->
+          <tbody id="nomina-usuarios"></tbody>
         </table>
 
-        <p class="nota pie">
-          ana ve datos enmascarados · maria tiene UNMASK · sofia audita sin administrar
-        </p>
+        <p class="nota pie" id="nomina-nota"></p>
       </aside>
     </div>
   </section>
@@ -86,6 +79,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=22"></script>
 </body>
 </html>

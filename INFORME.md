@@ -51,7 +51,7 @@ La solución tiene tres capas con una frontera de confianza explícita:
 | --- | --- | --- |
 | Cliente | `app/wwwroot` (HTML/CSS/JS) | Presenta el veredicto del motor; no decide permisos |
 | Aplicación | `app/Program.cs` | Autentica (PBKDF2), abre la conexión como `app_bancoandino`, suplanta al usuario, aplica TLS y CSRF, y expone la API |
-| Motor | 19 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones y firma |
+| Motor | 20 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones, firma y los catálogos de la consola |
 
 El proceso de la aplicación **no lee las tablas de negocio por su cuenta**: para cada consulta cambia de dominio con `EXECUTE AS USER` y deja que SQL Server conceda o niegue. Los chequeos de rol en el código quedan como defensa en profundidad, nunca como única barrera.
 

@@ -518,6 +518,64 @@ app.MapGet("/api/clientes/lista", async (HttpContext ctx) =>
     }
 });
 
+// Los catálogos que antes estaban escritos en el HTML salen de tablas del
+// motor: usuarios de prueba, tipos de transacción y formularios de alta.
+app.MapGet("/api/demo/usuarios", async () =>
+{
+    var filas = await ConsultaAsync(
+        "SELECT Usuario, Clave, Rol, Nota FROM dbo.UsuariosDemo ORDER BY Usuario;");
+    return Results.Ok(new { usuarios = filas });
+});
+
+app.MapGet("/api/altas", async (HttpContext ctx) =>
+{
+    var s = await SesionDeAsync(ctx);
+    if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
+
+    var formularios = await ConsultaAsync(
+        "SELECT Tabla, ClaveId, Titulo, Singular FROM dbo.AltasFormulario ORDER BY Orden;");
+    var campos = await ConsultaAsync(
+        "SELECT Tabla, Campo, Etiqueta, Tipo, Ejemplo FROM dbo.AltasCampos ORDER BY Tabla, Orden;");
+
+    var altas = formularios.Select(f =>
+    {
+        var tablaForm = (string)f["Tabla"]!;
+        return new
+        {
+            tabla = tablaForm,
+            db = tablas.TryGetValue(tablaForm, out var nombre) ? nombre : "",
+            ruta = $"/api/{tablaForm}",
+            titulo = f["Titulo"],
+            singular = f["Singular"],
+            id = f["ClaveId"],
+            campos = campos
+                .Where(c => (string)c["Tabla"]! == tablaForm)
+                .Select(c => new object?[] { c["Campo"], c["Etiqueta"], c["Tipo"], c["Ejemplo"] })
+                .ToList()
+        };
+    }).ToList();
+
+    return Results.Ok(new { altas });
+});
+
+app.MapGet("/api/catalogos", async (HttpContext ctx) =>
+{
+    var s = await SesionDeAsync(ctx);
+    if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
+
+    var tipos = await ConsultaAsync(
+        "SELECT Nombre FROM dbo.TiposTransaccion ORDER BY Orden;");
+    return Results.Ok(new
+    {
+        tiposTransaccion = tipos.Select(f => f["Nombre"]).ToList(),
+        tablas = tablas.Keys.ToList(),
+        permisos = permisosValidos,
+        acciones = accionesValidas,
+        mascaras = columnas.Select(c => new { tabla = c.Key, columnas = c.Value }).ToList(),
+        funciones
+    });
+});
+
 app.MapGet("/api/auditoria", async (HttpContext ctx) =>
 {
     var s = await SesionDeAsync(ctx);
@@ -798,7 +856,9 @@ app.MapGet("/api/firma", async (HttpContext ctx) =>
                  CONVERT(varchar(19), FechaFirma, 120) AS fecha_firma,
                  FirmadoPor, FirmaValida, Integridad
           FROM dbo.vw_EstadoFirmas ORDER BY DocID DESC;");
-    return Results.Ok(new { filas, rol = s.Rol });
+    // La tabla viaja en la respuesta: la vista suscribe el aviso con este nombre
+    // en vez de tenerlo escrito en el frontend.
+    return Results.Ok(new { tabla = "dbo.TransaccionesFirmadas", filas, rol = s.Rol });
 });
 
 // XMLDSig con un certificado emitido por la CA de pki/crear-pki.ps1: el PFX
@@ -968,7 +1028,7 @@ app.MapGet("/api/columnas", async (HttpContext ctx) =>
                      DATALENGTH(CVVCifrado) AS bytes_cvv,
                      CONVERT(varchar(19), FechaAlta, 120) AS alta
               FROM dbo.TarjetasCifradas ORDER BY TarjetaID;");
-        return Results.Ok(new { filas, principal = s.Principal, rol = s.Rol });
+        return Results.Ok(new { tabla = "dbo.TarjetasCifradas", filas, principal = s.Principal, rol = s.Rol });
     }
     catch (SqlException ex)
     {
@@ -1058,11 +1118,12 @@ app.MapGet("/api/ae/estado", async (HttpContext ctx) =>
         return Results.Ok(new
         {
             disponible,
+            tabla = "dbo.ClientesAE",
             principal = s.Principal,
             rol = s.Rol,
             cmk, cek,
             columnas = columnasAe,
-            motivo = "Faltan CMK/CEK o la tabla dbo.ClientesAE: ejecuta pki/crear-cmk.ps1 y tools/AeSetup."
+            motivo = "Faltan CMK/CEK o la tabla de clientes AE: ejecuta pki/crear-cmk.ps1 y tools/AeSetup."
         });
 
     if (s.Rol is not ("cajero" or "riesgos"))
@@ -1101,6 +1162,7 @@ app.MapGet("/api/ae/estado", async (HttpContext ctx) =>
     return Results.Ok(new
     {
         disponible,
+        tabla = "dbo.ClientesAE",
         principal = s.Principal,
         rol = s.Rol,
         cmk, cek,
