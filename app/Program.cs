@@ -99,9 +99,9 @@ var accionesValidas = new[] { "GRANT", "DENY", "REVOKE" };
 // cambió. Vive en el proceso, que es quien sirve la consola.
 var oyentes = new ConcurrentDictionary<Guid, Channel<string>>();
 
-void Avisar(string tabla)
+void Avisar(string tabla, string accion = "cambio")
 {
-    var aviso = System.Text.Json.JsonSerializer.Serialize(new { tabla, accion = "alta" });
+    var aviso = System.Text.Json.JsonSerializer.Serialize(new { tabla, accion });
     foreach (var (id, canal) in oyentes)
         if (!canal.Writer.TryWrite(aviso))
             oyentes.TryRemove(id, out _);
@@ -498,6 +498,26 @@ app.MapGet("/api/datos/{tabla}", async (string tabla, HttpContext ctx) =>
     }
 });
 
+// Lista mínima para los formularios de la consola: sale de la base y viaja
+// como el principal de la sesión, así que el nombre llega enmascarado si el
+// usuario no tiene UNMASK. El HTML no guarda clientes.
+app.MapGet("/api/clientes/lista", async (HttpContext ctx) =>
+{
+    var s = await SesionDeAsync(ctx);
+    if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
+
+    try
+    {
+        var filas = await ConsultaComoAsync(s.Principal,
+            "SELECT ClienteID, Nombre FROM dbo.Clientes ORDER BY ClienteID;");
+        return Results.Ok(new { filas });
+    }
+    catch (SqlException ex)
+    {
+        return Results.Json(new { error = ex.Message, numero = ex.Number }, statusCode: 403);
+    }
+});
+
 app.MapGet("/api/auditoria", async (HttpContext ctx) =>
 {
     var s = await SesionDeAsync(ctx);
@@ -640,6 +660,10 @@ app.MapPost("/api/admin/permiso", async (PermisoDto dto, HttpContext ctx) =>
             "EXEC dbo.usp_AdminPermiso @accion, @permiso, @tabla, @principal;",
             ("@accion", dto.Accion), ("@permiso", dto.Permiso),
             ("@tabla", dto.Tabla), ("@principal", dto.Principal));
+        // Cambiar un permiso cambia lo que devuelve /api/datos: se avisa a la
+        // tabla afectada y a la vista de administración.
+        Avisar(tabla);
+        Avisar("admin");
         return Results.Ok(new { ok = true, ejecutado = filas.Count > 0 ? filas[0]["ejecutado"] : null });
     }
     catch (SqlException ex)
@@ -666,6 +690,10 @@ app.MapPost("/api/admin/mascara", async (MascaraDto dto, HttpContext ctx) =>
         var filas = await ConsultaAsync(
             "EXEC dbo.usp_AdminMascara @tabla, @columna, @funcion;",
             ("@tabla", tabla), ("@columna", dto.Columna), ("@funcion", dto.Funcion ?? ""));
+        // La máscara cambia lo que ven los demás roles: se anuncian las tablas.
+        Avisar("dbo.Clientes");
+        Avisar("dbo.Empleados");
+        Avisar("admin");
         return Results.Ok(new { ok = true, ejecutado = filas.Count > 0 ? filas[0]["ejecutado"] : null });
     }
     catch (SqlException ex)
@@ -682,6 +710,7 @@ app.MapPost("/api/admin/usuario", async (UsuarioAppDto dto, HttpContext ctx) =>
 
     await EjecutarAsync("UPDATE dbo.UsuariosApp SET Activo = @a WHERE Usuario = @u;",
         ("@a", dto.Activo), ("@u", dto.Usuario));
+    Avisar("admin");
     return Results.Ok(new { ok = true });
 });
 
@@ -697,6 +726,7 @@ app.MapPost("/api/admin/revocar-sesiones", async (HttpContext ctx) =>
         ("@VidaMinutos", (int)vidaSesion.TotalMinutes),
         ("@VidaAbsolutaHoras", (int)vidaAbsoluta.TotalHours));
     var revocadas = filas.Count > 0 ? Convert.ToInt32(filas[0]["revocadas"]) : 0;
+    Avisar("admin");
     ctx.Response.Cookies.Delete("ba_sesion");
     return Results.Ok(new { ok = true, revocadas });
 });
@@ -898,6 +928,7 @@ app.MapPost("/api/firma/firmar", async (FirmaDto dto, HttpContext ctx) =>
     cmd.Parameters.Add(outId);
     await cmd.ExecuteNonQueryAsync();
 
+    Avisar("dbo.TransaccionesFirmadas");
     return Results.Ok(new { ok = true, docId = outId.Value });
 });
 
@@ -908,6 +939,7 @@ app.MapPost("/api/firma/alterar", async (DocDto dto, HttpContext ctx) =>
     if (s.Rol != "dba") return Results.Json(new { error = "Solo administración puede alterar un documento (demostración)." }, statusCode: 403);
 
     await EjecutarAsync("EXEC dbo.usp_AlterarTransaccion @id;", ("@id", dto.DocId));
+    Avisar("dbo.TransaccionesFirmadas");
     return Results.Ok(new { ok = true });
 });
 
@@ -918,6 +950,7 @@ app.MapPost("/api/firma/restaurar", async (DocDto dto, HttpContext ctx) =>
     if (s.Rol != "dba") return Results.Json(new { error = "Solo administración puede restaurar (demostración)." }, statusCode: 403);
 
     await EjecutarAsync("EXEC dbo.usp_RestaurarTransaccion @id;", ("@id", dto.DocId));
+    Avisar("dbo.TransaccionesFirmadas");
     return Results.Ok(new { ok = true });
 });
 
@@ -965,6 +998,7 @@ app.MapPost("/api/columnas/guardar", async (TarjetaDto dto, HttpContext ctx) =>
     cmd.Parameters.Add(outId);
     await cmd.ExecuteNonQueryAsync();
 
+    Avisar("dbo.TarjetasCifradas");
     return Results.Ok(new { ok = true, tarjetaId = outId.Value });
 });
 
@@ -1170,6 +1204,7 @@ app.MapPost("/api/ae/guardar", async (ClienteAeDto dto, HttpContext ctx) =>
             cmd.Parameters.Add("@tarjeta", SqlDbType.Char, 19).Value = tarjeta;
 
             var id = await cmd.ExecuteScalarAsync();
+            Avisar("dbo.ClientesAE");
             return Results.Ok(new { ok = true, clienteId = id, cifrado = "Always Encrypted" });
         }
         finally
@@ -1236,7 +1271,7 @@ app.MapPost("/api/clientes", async (ClienteDto dto, HttpContext ctx) =>
                 saldo.Value = dto.Saldo;
             });
 
-        Avisar("dbo.Clientes");
+        Avisar("dbo.Clientes", "alta");
         return Results.Created("/api/datos/clientes", new { ok = true, clienteId = id, tabla = "dbo.Clientes" });
     }
     catch (SqlException ex) when (ex.Number is 229 or 230)
@@ -1289,7 +1324,7 @@ app.MapPost("/api/empleados", async (EmpleadoDto dto, HttpContext ctx) =>
                 ps.Add("@email", SqlDbType.NVarChar, 150).Value = email;
             });
 
-        Avisar("dbo.Empleados");
+        Avisar("dbo.Empleados", "alta");
         return Results.Created("/api/datos/empleados", new { ok = true, empleadoId = id, tabla = "dbo.Empleados" });
     }
     catch (SqlException ex) when (ex.Number is 229 or 230)

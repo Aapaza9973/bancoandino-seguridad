@@ -1,6 +1,8 @@
 const state = { sesion: null };
 let avisoAdmin = "";
-let enVivo = null; // EventSource de /api/eventos (altas en vivo)
+let enVivo = null;        // EventSource de /api/eventos
+let suscripcion = null;   // vista actual: qué tablas escucha y qué hacer al cambiar
+let refrescoPendiente = null; // relectura programada; se descarta al cambiar de vista
 
 const $ = (sel) => document.querySelector(sel);
 const movimientoReducido = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -102,7 +104,7 @@ function marcarNav(vista) {
 }
 
 function ir(vista) {
-  cerrarEnVivo();
+  suspenderEnVivo();
   if (vista !== "administracion") avisoAdmin = "";
   marcarNav(vista);
   if (vista === "resumen") return vistaResumen();
@@ -151,10 +153,30 @@ async function vistaResumen() {
       <h3>Cómo probarlo</h3>
       <p class="muted">Entra con <b>ana</b> y compara la tarjeta y el saldo; luego con <b>maria</b> (UNMASK) y con <b>sofia</b> (todo enmascarado, sin administración). Con <b>admin</b> puedes cambiar permisos y máscaras y ver el efecto al instante.</p>
     </div>`;
+
+  // Un cambio de permisos o de máscaras cambia el contexto de esta sesión.
+  enVivoEscuchar(["admin"], async () => {
+    try { state.sesion = await api("/api/sesion"); } catch { return; }
+    if (!$("#app").hidden) vistaResumen();
+  });
+}
+
+// Los formularios no guardan clientes en el HTML: se piden a la base con el
+// principal de la sesión, así que el nombre llega enmascarado si no hay UNMASK.
+async function opcionesClientes() {
+  try {
+    const filas = (await api("/api/clientes/lista")).filas || [];
+    if (!filas.length) return `<option value="" disabled selected>Sin clientes visibles</option>`;
+    return filas
+      .map((c) => `<option value="${esc(c.ClienteID)}">${esc(c.ClienteID)} · ${esc(c.Nombre ?? "")}</option>`)
+      .join("");
+  } catch {
+    return `<option value="" disabled selected>Sin permiso para listar clientes</option>`;
+  }
 }
 
 async function vistaTabla(tabla) {
-  cerrarEnVivo();
+  suspenderEnVivo();
   const def = altasDef[tabla];
   $("#vista").innerHTML = `<div class="card"><p class="muted">Consultando ${esc(tabla)}…</p></div>`;
 
@@ -266,21 +288,15 @@ async function vistaTabla(tabla) {
         const r = await api(def.ruta, { method: "POST", body: JSON.stringify(cuerpo) });
         msg.textContent = `Guardado: ${def.singular} ${r[def.id]}.`;
         form.reset();
-        await refrescar();
+        refrescarUnaVez(refrescar);
       } catch (ex) {
         msg.textContent = ex.message;
       }
     });
   }
 
-  enVivo = new EventSource("/api/eventos");
-  enVivo.addEventListener("open", () => etiquetaVivo("En vivo: conectado."));
-  enVivo.addEventListener("cambio", (e) => {
-    let aviso;
-    try { aviso = JSON.parse(e.data); } catch { return; }
-    if (aviso.tabla === def.db) refrescar();
-  });
-  enVivo.addEventListener("error", () => etiquetaVivo("En vivo: reconectando…"));
+  etiquetaVivo("En vivo: escuchando /api/eventos…");
+  enVivoEscuchar([def.db], refrescar);
 }
 
 async function vistaAuditoria() {
@@ -543,7 +559,7 @@ async function vistaAe() {
         }),
       });
       msg.textContent = `Cliente ${r.clienteId} guardado cifrado.`;
-      vistaAe();
+      refrescarUnaVez(vistaAe);
     } catch (ex) {
       msg.textContent = ex.message;
     }
@@ -560,6 +576,9 @@ async function vistaAe() {
       caja.innerHTML = `<div class="denegado"><pre>${esc(ex.message)}</pre></div>`;
     }
   });
+
+  // Un alta desde otra pestaña refresca las dos tablas de la vista.
+  enVivoEscuchar(["dbo.ClientesAE"], () => vistaAe());
 }
 
 async function vistaAdmin() {
@@ -723,7 +742,7 @@ async function vistaAdmin() {
         body: JSON.stringify({ tabla: $("#m-tabla").value, columna: $("#m-columna").value, funcion: $("#m-funcion").value }),
       });
       anunciar(`Ejecutado en el motor: ${r.ejecutado}`);
-      await vistaAdmin();
+      refrescarUnaVez(vistaAdmin);
     } catch (ex) { anunciar(`El motor rechazó la orden: ${ex.message}`); await vistaAdmin(); }
   });
 
@@ -733,7 +752,7 @@ async function vistaAdmin() {
       try {
         const r = await api("/api/admin/mascara", { method: "POST", body: JSON.stringify({ tabla, columna, funcion: "" }) });
         anunciar(`Ejecutado en el motor: ${r.ejecutado}`);
-        await vistaAdmin();
+        refrescarUnaVez(vistaAdmin);
       } catch (ex) { anunciar(`El motor rechazó la orden: ${ex.message}`); await vistaAdmin(); }
     })
   );
@@ -750,7 +769,7 @@ async function vistaAdmin() {
         }),
       });
       anunciar(`Ejecutado en el motor: ${r.ejecutado}`);
-      await vistaAdmin();
+      refrescarUnaVez(vistaAdmin);
     } catch (ex) { anunciar(`El motor rechazó la orden: ${ex.message}`); await vistaAdmin(); }
   });
 
@@ -762,7 +781,7 @@ async function vistaAdmin() {
           body: JSON.stringify({ usuario: b.dataset.toggle, activo: b.dataset.activo !== "1" }),
         });
         anunciar(`Usuario ${b.dataset.toggle} ${b.dataset.activo === "1" ? "desactivado" : "activado"}.`);
-        await vistaAdmin();
+        refrescarUnaVez(vistaAdmin);
       } catch (ex) { anunciar(`El motor rechazó la orden: ${ex.message}`); await vistaAdmin(); }
     })
   );
@@ -777,9 +796,12 @@ async function vistaAdmin() {
       $("#login-error").textContent = `Se revocaron ${r.revocadas} sesiones. Vuelve a entrar.`;
     } catch (ex) {
       anunciar(`No se pudo revocar: ${ex.message}`);
-      await vistaAdmin();
+      refrescarUnaVez(vistaAdmin);
     }
   });
+
+  // Otra pestaña u otro dba puede cambiar máscaras, permisos o usuarios.
+  enVivoEscuchar(["admin"], () => vistaAdmin());
 }
 
 /* ---------------- inferencia DDM ---------------- */
@@ -908,6 +930,8 @@ async function vistaFirma() {
     })
     .join("");
 
+  const opcionesCliente = await opcionesClientes();
+
   $("#vista").innerHTML = `
     <div class="card">
       <h3>Firma una transacción</h3>
@@ -915,11 +939,7 @@ async function vistaFirma() {
       <div class="fichas">
         <div class="campo">
           <label for="f-cliente">Cliente</label>
-          <select id="f-cliente">
-            <option value="1">Cliente 1</option><option value="2">Cliente 2</option>
-            <option value="3">Cliente 3</option><option value="4">Cliente 4</option>
-            <option value="5">Cliente 5</option>
-          </select>
+          <select id="f-cliente">${opcionesCliente}</select>
         </div>
         <div class="campo">
           <label for="f-tipo">Tipo</label>
@@ -976,7 +996,7 @@ async function vistaFirma() {
         }),
       });
       msg(`Documento ${r.docId} firmado.`);
-      vistaFirma();
+      refrescarUnaVez(vistaFirma);
     } catch (ex) { msg(ex.message); }
   });
 
@@ -984,7 +1004,7 @@ async function vistaFirma() {
     b.addEventListener("click", async () => {
       try {
         await api("/api/firma/alterar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.alterar) }) });
-        vistaFirma();
+        refrescarUnaVez(vistaFirma);
       } catch (ex) { msg(ex.message); }
     })
   );
@@ -993,7 +1013,7 @@ async function vistaFirma() {
     b.addEventListener("click", async () => {
       try {
         await api("/api/firma/restaurar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.restaurar) }) });
-        vistaFirma();
+        refrescarUnaVez(vistaFirma);
       } catch (ex) { msg(ex.message); }
     })
   );
@@ -1015,6 +1035,9 @@ async function vistaFirma() {
       $("#f-xmldsig-out").innerHTML = `<div class="denegado"><pre>${esc(ex.message)}</pre></div>`;
     }
   });
+
+  // Firmar, alterar o restaurar cambia lo que muestra la tabla de documentos.
+  enVivoEscuchar(["dbo.TransaccionesFirmadas"], () => vistaFirma());
 }
 
 /* ---------------- cifrado ---------------- */
@@ -1117,6 +1140,8 @@ async function vistaColumnas() {
     )
     .join("");
 
+  const opcionesCliente = await opcionesClientes();
+
   $("#vista").innerHTML = `
     <div class="card">
       <h3>Tarjeta y CVV cifrados con clave simétrica</h3>
@@ -1124,11 +1149,7 @@ async function vistaColumnas() {
       <div class="fichas">
         <div class="campo">
           <label for="k-cliente">Cliente</label>
-          <select id="k-cliente">
-            <option value="1">Cliente 1</option><option value="2">Cliente 2</option>
-            <option value="3">Cliente 3</option><option value="4">Cliente 4</option>
-            <option value="5">Cliente 5</option>
-          </select>
+          <select id="k-cliente">${opcionesCliente}</select>
         </div>
         <div class="campo">
           <label for="k-numero">Número de tarjeta</label>
@@ -1176,7 +1197,7 @@ async function vistaColumnas() {
         }),
       });
       msg(`Tarjeta ${r.tarjetaId} guardada cifrada.`);
-      vistaColumnas();
+      refrescarUnaVez(vistaColumnas);
     } catch (ex) { msg(ex.message); }
   });
 
@@ -1207,6 +1228,9 @@ async function vistaColumnas() {
       caja.scrollIntoView({ block: "nearest", behavior: movimientoReducido() ? "auto" : "smooth" });
     })
   );
+
+  // Al guardar una tarjeta desde otra pestaña, la tabla se relee sola.
+  enVivoEscuchar(["dbo.TarjetasCifradas"], () => vistaColumnas());
 }
 
 /* ---------------- altas dentro de las vistas de tabla ---------------- */
@@ -1244,7 +1268,43 @@ const altasDef = {
   },
 };
 
+// Una sola conexión por pestaña. Cada vista declara qué tablas le importan y
+// qué hacer cuando cambian, así lo que se muestra se relee de la base.
+function enVivoEscuchar(tablas, alCambiar) {
+  suscripcion = { tablas: tablas.map((t) => String(t).toLowerCase()), alCambiar };
+  if (enVivo) return;
+  enVivo = new EventSource("/api/eventos");
+  enVivo.addEventListener("cambio", (e) => {
+    if (!suscripcion) return;
+    let aviso;
+    try { aviso = JSON.parse(e.data); } catch { return; }
+    const tabla = String(aviso.tabla || "").toLowerCase();
+    if (suscripcion.tablas.includes(tabla) || suscripcion.tablas.includes("*"))
+      refrescarUnaVez(suscripcion.alCambiar);
+  });
+}
+
+// El guardado en esta pestaña y el aviso del motor llegan casi juntos y piden
+// la misma relectura: se unifican en una sola para no pedir la tabla dos veces.
+function refrescarUnaVez(refrescar) {
+  if (refrescoPendiente) return;
+  const programado = () => {
+    if (refrescoPendiente !== programado) return; // la vista cambió: no pintar
+    refrescoPendiente = null;
+    refrescar();
+  };
+  refrescoPendiente = programado;
+  setTimeout(programado, 60);
+}
+
+function suspenderEnVivo() {
+  suscripcion = null;       // la conexión sigue abierta entre vistas
+  refrescoPendiente = null; // y lo que estaba por refrescarse ya no aplica
+}
+
 function cerrarEnVivo() {
+  suscripcion = null;
+  refrescoPendiente = null;
   if (enVivo) {
     enVivo.close();
     enVivo = null;

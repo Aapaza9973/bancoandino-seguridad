@@ -393,4 +393,31 @@ public class ApiTests : IClassFixture<Fabrica>
         var sesion = await c.GetAsync("/api/sesion");
         Assert.Equal(HttpStatusCode.Unauthorized, sesion.StatusCode);
     }
+
+    [Fact]
+    public async Task La_lista_de_clientes_sale_del_motor_y_respeta_el_privilegio()
+    {
+        // Con SELECT la lista viene de la base, consultada como el principal.
+        var cajero = await ClienteConAsync(_fabrica, "ana", "Cajero_Ana_2027#");
+        var ok = await cajero.GetAsync("/api/clientes/lista");
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+
+        var filas = (await JsonAsync(ok)).GetProperty("filas");
+        Assert.True(filas.GetArrayLength() > 0);
+        foreach (var fila in filas.EnumerateArray())
+        {
+            Assert.True(fila.GetProperty("ClienteID").GetInt32() > 0);
+            Assert.False(string.IsNullOrWhiteSpace(fila.GetProperty("Nombre").GetString()));
+        }
+
+        // Sin SELECT el motor corta la consulta: el dba no lee datos por su
+        // cuenta (error 229), igual que en /api/datos/clientes.
+        var dba = await ClienteConAsync(_fabrica, "admin", "Dba_Admin_2027#");
+        var negado = await dba.GetAsync("/api/clientes/lista");
+        Assert.Equal(HttpStatusCode.Forbidden, negado.StatusCode);
+
+        var cuerpo = await JsonAsync(negado);
+        Assert.Equal(229, cuerpo.GetProperty("numero").GetInt32());
+        Assert.False(cuerpo.TryGetProperty("filas", out _));
+    }
 }
