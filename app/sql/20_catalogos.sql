@@ -34,6 +34,43 @@ IF OBJECT_ID('dbo.TiposTransaccion') IS NULL
     );
 GO
 
+IF OBJECT_ID('dbo.TablasNegocio') IS NULL
+    CREATE TABLE dbo.TablasNegocio
+    (
+        Tabla   varchar(30) NOT NULL CONSTRAINT PK_TablasNegocio PRIMARY KEY,
+        TablaBD varchar(60) NOT NULL,
+        Orden   int         NOT NULL CONSTRAINT DF_TablasNegocio_Orden DEFAULT (0)
+    );
+GO
+
+-- Tabla es el nombre que recibe usp_AdminMascara (Clientes, Empleados), que es
+-- el mismo que muestra la vista de administración.
+IF OBJECT_ID('dbo.ColumnasMascara') IS NULL
+    CREATE TABLE dbo.ColumnasMascara
+    (
+        Tabla   varchar(30) NOT NULL,
+        Columna varchar(60) NOT NULL,
+        Orden   int         NOT NULL CONSTRAINT DF_ColumnasMascara_Orden DEFAULT (0),
+        CONSTRAINT PK_ColumnasMascara PRIMARY KEY (Tabla, Columna)
+    );
+GO
+
+IF OBJECT_ID('dbo.Permisos') IS NULL
+    CREATE TABLE dbo.Permisos
+    (
+        Permiso varchar(20) NOT NULL CONSTRAINT PK_Permisos PRIMARY KEY,
+        Orden   int         NOT NULL CONSTRAINT DF_Permisos_Orden DEFAULT (0)
+    );
+GO
+
+IF OBJECT_ID('dbo.Acciones') IS NULL
+    CREATE TABLE dbo.Acciones
+    (
+        Accion varchar(20) NOT NULL CONSTRAINT PK_Acciones PRIMARY KEY,
+        Orden  int         NOT NULL CONSTRAINT DF_Acciones_Orden DEFAULT (0)
+    );
+GO
+
 IF OBJECT_ID('dbo.AltasFormulario') IS NULL
     CREATE TABLE dbo.AltasFormulario
     (
@@ -70,6 +107,44 @@ BEGIN
 END
 GO
 
+-- ---------- tablas, columnas enmascarables, permisos y acciones ----------
+IF NOT EXISTS (SELECT 1 FROM dbo.TablasNegocio)
+BEGIN
+    INSERT dbo.TablasNegocio (Tabla, TablaBD, Orden) VALUES
+        ('clientes',      'dbo.Clientes',      1),
+        ('transacciones', 'dbo.Transacciones', 2),
+        ('empleados',     'dbo.Empleados',     3);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.ColumnasMascara)
+BEGIN
+    INSERT dbo.ColumnasMascara (Tabla, Columna, Orden) VALUES
+        ('Clientes',  'CI',               1),
+        ('Clientes',  'Email',            2),
+        ('Clientes',  'NumeroTarjeta',    3),
+        ('Clientes',  'SaldoCuenta',      4),
+        ('Clientes',  'Telefono',         5),
+        ('Empleados', 'CI',               1),
+        ('Empleados', 'EmailCorporativo', 2),
+        ('Empleados', 'Salario',          3);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.Permisos)
+BEGIN
+    INSERT dbo.Permisos (Permiso, Orden) VALUES
+        ('SELECT', 1), ('INSERT', 2), ('UPDATE', 3), ('DELETE', 4);
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM dbo.Acciones)
+BEGIN
+    INSERT dbo.Acciones (Accion, Orden) VALUES
+        ('GRANT', 1), ('DENY', 2), ('REVOKE', 3);
+END
+GO
+
 -- ---------- formularios de alta ----------
 IF NOT EXISTS (SELECT 1 FROM dbo.AltasFormulario)
 BEGIN
@@ -100,11 +175,19 @@ GO
 -- La consola lee los catálogos con su propia cuenta; los roles siguen sin
 -- verlos porque la app no suplanta a nadie para esta consulta.
 GRANT SELECT ON dbo.TiposTransaccion TO app_bancoandino;
+GRANT SELECT ON dbo.TablasNegocio     TO app_bancoandino;
+GRANT SELECT ON dbo.ColumnasMascara    TO app_bancoandino;
+GRANT SELECT ON dbo.Permisos           TO app_bancoandino;
+GRANT SELECT ON dbo.Acciones           TO app_bancoandino;
 GRANT SELECT ON dbo.AltasFormulario TO app_bancoandino;
 GRANT SELECT ON dbo.AltasCampos     TO app_bancoandino;
 GO
 
 SELECT 'TiposTransaccion' AS catalogo, COUNT(*) AS filas FROM dbo.TiposTransaccion
+UNION ALL SELECT 'TablasNegocio', COUNT(*) FROM dbo.TablasNegocio
+UNION ALL SELECT 'ColumnasMascara', COUNT(*) FROM dbo.ColumnasMascara
+UNION ALL SELECT 'Permisos', COUNT(*) FROM dbo.Permisos
+UNION ALL SELECT 'Acciones', COUNT(*) FROM dbo.Acciones
 UNION ALL SELECT 'AltasFormulario', COUNT(*) FROM dbo.AltasFormulario
 UNION ALL SELECT 'AltasCampos', COUNT(*) FROM dbo.AltasCampos;
 GO

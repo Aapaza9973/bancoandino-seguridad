@@ -69,18 +69,9 @@ var minutosBloqueo = 5;
 var vidaSesion = TimeSpan.FromMinutes(30);
 var vidaAbsoluta = TimeSpan.FromHours(8);
 
-var tablas = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-{
-    ["clientes"] = "dbo.Clientes",
-    ["transacciones"] = "dbo.Transacciones",
-    ["empleados"] = "dbo.Empleados"
-};
-
-var columnas = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
-{
-    ["Clientes"] = new[] { "CI", "Email", "NumeroTarjeta", "SaldoCuenta", "Telefono" },
-    ["Empleados"] = new[] { "CI", "EmailCorporativo", "Salario" }
-};
+// Las tablas de negocio, las columnas enmascarables, los permisos y las
+// acciones viven en tablas de catálogo (20_catalogos.sql). La aplicación las
+// consulta al motor: acá no queda ninguna lista que se pueda desincronizar.
 
 var funciones = new[]
 {
@@ -92,8 +83,7 @@ var funciones = new[]
     "partial(2,\"XXXXXXX\",0)"
 };
 
-var permisosValidos = new[] { "SELECT", "INSERT", "UPDATE", "DELETE" };
-var accionesValidas = new[] { "GRANT", "DENY", "REVOKE" };
+
 
 // Avisos en vivo: cada pestaña suscrita a /api/eventos recibe la tabla que
 // cambió. Vive en el proceso, que es quien sirve la consola.
@@ -105,6 +95,30 @@ void Avisar(string tabla, string accion = "cambio")
     foreach (var (id, canal) in oyentes)
         if (!canal.Writer.TryWrite(aviso))
             oyentes.TryRemove(id, out _);
+}
+
+// Nombre real (dbo.X) de una tabla de negocio, según el catálogo del motor.
+async Task<string?> TablaBdAsync(string tabla)
+{
+    var filas = await ConsultaAsync(
+        "SELECT TablaBD FROM dbo.TablasNegocio WHERE Tabla = @t;", ("@t", tabla));
+    return filas.Count > 0 ? (string?)filas[0]["TablaBD"] : null;
+}
+
+// Columnas enmascarables de una tabla, tal como las conoce usp_AdminMascara.
+async Task<List<string>> ColumnasMascaraAsync(string tabla)
+{
+    var filas = await ConsultaAsync(
+        "SELECT Columna FROM dbo.ColumnasMascara WHERE Tabla = @t ORDER BY Orden;", ("@t", tabla));
+    return filas.Select(f => (string)f["Columna"]!).ToList();
+}
+
+// La entrada existe en el catálogo indicado (acciones, permisos).
+async Task<bool> ExisteEnCatalogoAsync(string tabla, string columna, string valor)
+{
+    var filas = await ConsultaAsync(
+        $"SELECT 1 AS hay FROM {tabla} WHERE {columna} = @v;", ("@v", valor));
+    return filas.Count > 0;
 }
 
 // ---------- utilidades de datos ----------
@@ -444,7 +458,8 @@ app.MapGet("/api/datos/{tabla}", async (string tabla, HttpContext ctx) =>
 {
     var s = await SesionDeAsync(ctx);
     if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
-    if (!tablas.TryGetValue(tabla, out var nombre))
+    var nombre = await TablaBdAsync(tabla);
+    if (nombre is null)
         return Results.NotFound(new { error = "Tabla no válida." });
 
     try
@@ -540,6 +555,10 @@ app.MapGet("/api/altas", async (HttpContext ctx) =>
         "SELECT Tabla, ClaveId, Titulo, Singular FROM dbo.AltasFormulario ORDER BY Orden;");
     var campos = await ConsultaAsync(
         "SELECT Tabla, Campo, Etiqueta, Tipo, Ejemplo FROM dbo.AltasCampos ORDER BY Tabla, Orden;");
+    var mapaTablas = await ConsultaAsync(
+        "SELECT Tabla, TablaBD FROM dbo.TablasNegocio ORDER BY Orden;");
+    var nombres = mapaTablas.ToDictionary(
+        f => (string)f["Tabla"]!, f => (string)f["TablaBD"]!, StringComparer.OrdinalIgnoreCase);
 
     var altas = formularios.Select(f =>
     {
@@ -547,7 +566,7 @@ app.MapGet("/api/altas", async (HttpContext ctx) =>
         return new
         {
             tabla = tablaForm,
-            db = tablas.TryGetValue(tablaForm, out var nombre) ? nombre : "",
+            db = nombres.TryGetValue(tablaForm, out var nombreTabla) ? nombreTabla : "",
             ruta = $"/api/{tablaForm}",
             titulo = f["Titulo"],
             singular = f["Singular"],
@@ -569,13 +588,29 @@ app.MapGet("/api/catalogos", async (HttpContext ctx) =>
 
     var tipos = await ConsultaAsync(
         "SELECT Nombre FROM dbo.TiposTransaccion ORDER BY Orden;");
+    var tablasCat = await ConsultaAsync(
+        "SELECT Tabla FROM dbo.TablasNegocio ORDER BY Orden;");
+    var permisosCat = await ConsultaAsync(
+        "SELECT Permiso FROM dbo.Permisos ORDER BY Orden;");
+    var accionesCat = await ConsultaAsync(
+        "SELECT Accion FROM dbo.Acciones ORDER BY Orden;");
+    var columnasCat = await ConsultaAsync(
+        "SELECT Tabla, Columna FROM dbo.ColumnasMascara ORDER BY Tabla, Orden;");
+
     return Results.Ok(new
     {
         tiposTransaccion = tipos.Select(f => f["Nombre"]).ToList(),
-        tablas = tablas.Keys.ToList(),
-        permisos = permisosValidos,
-        acciones = accionesValidas,
-        mascaras = columnas.Select(c => new { tabla = c.Key, columnas = c.Value }).ToList(),
+        tablas = tablasCat.Select(f => f["Tabla"]).ToList(),
+        permisos = permisosCat.Select(f => f["Permiso"]).ToList(),
+        acciones = accionesCat.Select(f => f["Accion"]).ToList(),
+        mascaras = columnasCat
+            .GroupBy(c => (string)c["Tabla"]!)
+            .Select(g => new
+            {
+                tabla = g.Key,
+                columnas = g.Select(c => (string)c["Columna"]!).ToList()
+            })
+            .ToList(),
         funciones
     });
 });
@@ -705,11 +740,13 @@ app.MapPost("/api/admin/permiso", async (PermisoDto dto, HttpContext ctx) =>
     if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
     if (s.Rol != "dba") return Results.Json(new { error = "Requiere rol de administración." }, statusCode: 403);
 
-    if (!accionesValidas.Contains(dto.Accion?.ToUpperInvariant()))
+    // Las listas válidas son las del catálogo del motor, no arreglos en memoria.
+    if (!await ExisteEnCatalogoAsync("dbo.Acciones", "Accion", dto.Accion?.ToUpperInvariant() ?? ""))
         return Results.BadRequest(new { error = "Acción no válida (GRANT, DENY o REVOKE)." });
-    if (!permisosValidos.Contains(dto.Permiso?.ToUpperInvariant()))
+    if (!await ExisteEnCatalogoAsync("dbo.Permisos", "Permiso", dto.Permiso?.ToUpperInvariant() ?? ""))
         return Results.BadRequest(new { error = "Permiso no válido." });
-    if (!tablas.TryGetValue(dto.Tabla ?? "", out var tabla))
+    var tabla = await TablaBdAsync(dto.Tabla ?? "");
+    if (tabla is null)
         return Results.BadRequest(new { error = "Tabla no válida." });
     if (!System.Text.RegularExpressions.Regex.IsMatch(dto.Principal ?? "", @"^[A-Za-z_][A-Za-z0-9_]{0,29}$"))
         return Results.BadRequest(new { error = "Principal no válido." });
@@ -741,7 +778,8 @@ app.MapPost("/api/admin/mascara", async (MascaraDto dto, HttpContext ctx) =>
     if (s.Rol != "dba") return Results.Json(new { error = "Requiere rol de administración." }, statusCode: 403);
 
     var tabla = dto.Tabla ?? "";
-    if (!columnas.TryGetValue(tabla, out var cols) || !cols.Contains(dto.Columna ?? ""))
+    var cols = await ColumnasMascaraAsync(tabla);
+    if (!cols.Contains(dto.Columna ?? ""))
         return Results.BadRequest(new { error = "Tabla o columna no válida." });
 
     if (!string.IsNullOrEmpty(dto.Funcion) && !funciones.Contains(dto.Funcion))
