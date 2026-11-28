@@ -3,6 +3,7 @@ let avisoAdmin = "";
 let enVivo = null;        // EventSource de /api/eventos
 let suscripcion = null;   // vista actual: qué tablas escucha y qué hacer al cambiar
 let refrescoPendiente = null; // relectura programada; se descarta al cambiar de vista
+let enVivoCaido = false;      // la conexión se cortó y todavía no volvió
 
 const $ = (sel) => document.querySelector(sel);
 const movimientoReducido = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -910,7 +911,8 @@ async function vistaFirma() {
 
   const filas = d.filas || [];
   const monto = (v) => (v === null || v === undefined || v === "" ? "—" : Number(v).toFixed(2));
-  const cuerpo = filas
+  // Las filas se arman aparte: el aviso del motor repinta solo la tabla.
+  const cuerpoDocs = (filas) => filas
     .map((f) => {
       const ok = Number(f.FirmaValida) === 1;
       const intacto = f.Integridad === "INTACTO";
@@ -959,18 +961,18 @@ async function vistaFirma() {
       <p class="muted" id="f-msg" style="margin-top: 8px"></p>
     </div>
 
-    <div class="card">
+    <div class="card" id="f-docs">
       <div class="row" style="justify-content: space-between">
         <div>
           <h3>Documentos firmados</h3>
           <p class="muted">Firma verificada con <span class="mono">VerifySignedByCert</span> e integridad comparando el hash del contenido actual.</p>
         </div>
-        <span class="badge ok">${filas.length} documentos</span>
+        <span class="badge ok" id="f-cuenta">${filas.length} documentos</span>
       </div>
       <div class="tabla-wrap" style="margin-top: 12px">
         <table class="datos apilada">
           <thead><tr><th>Doc</th><th>Referencia</th><th>Cliente</th><th>Monto</th><th>Tipo</th><th>Fecha firma</th><th>Firma</th><th>Integridad</th>${esDba ? `<th class="acciones">Demostración</th>` : ""}</tr></thead>
-          <tbody>${cuerpo || `<tr><td colspan="${esDba ? 9 : 8}" class="nulo">Todavía no hay documentos firmados.</td></tr>`}</tbody>
+          <tbody>${cuerpoDocs(filas) || `<tr><td colspan="${esDba ? 9 : 8}" class="nulo">Todavía no hay documentos firmados.</td></tr>`}</tbody>
         </table>
       </div>
       ${esDba ? `<p class="muted" style="margin-top:10px">Con <b>Alterar</b> se cambia el monto dentro del XML: la firma sigue siendo criptográficamente válida (nadie tocó el hash firmado), pero la integridad pasa a ALTERADO. Por eso se verifican las dos cosas.</p>` : ""}
@@ -995,28 +997,30 @@ async function vistaFirma() {
           tipo: $("#f-tipo").value,
         }),
       });
+      // La tabla se repinta sola con el aviso del motor: acá no se refresca.
       msg(`Documento ${r.docId} firmado.`);
-      refrescarUnaVez(vistaFirma);
     } catch (ex) { msg(ex.message); }
   });
 
-  $("#vista").querySelectorAll("[data-alterar]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      try {
-        await api("/api/firma/alterar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.alterar) }) });
-        refrescarUnaVez(vistaFirma);
-      } catch (ex) { msg(ex.message); }
-    })
-  );
+  // La tabla se repinta con cada aviso, así que los botones de las filas se
+  // reconectan después de cada repintado.
+  const conectarDemostracion = () => {
+    $("#vista").querySelectorAll("[data-alterar]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/firma/alterar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.alterar) }) });
+        } catch (ex) { msg(ex.message); }
+      })
+    );
 
-  $("#vista").querySelectorAll("[data-restaurar]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      try {
-        await api("/api/firma/restaurar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.restaurar) }) });
-        refrescarUnaVez(vistaFirma);
-      } catch (ex) { msg(ex.message); }
-    })
-  );
+    $("#vista").querySelectorAll("[data-restaurar]").forEach((b) =>
+      b.addEventListener("click", async () => {
+        try {
+          await api("/api/firma/restaurar", { method: "POST", body: JSON.stringify({ docId: Number(b.dataset.restaurar) }) });
+        } catch (ex) { msg(ex.message); }
+      })
+    );
+  };
 
   $("#f-xmldsig").addEventListener("click", async () => {
     try {
@@ -1036,8 +1040,21 @@ async function vistaFirma() {
     }
   });
 
-  // Firmar, alterar o restaurar cambia lo que muestra la tabla de documentos.
-  enVivoEscuchar(["dbo.TransaccionesFirmadas"], () => vistaFirma());
+  conectarDemostracion();
+
+  // Un solo camino para releer: el aviso de /api/eventos. Se repinta la tabla
+  // y nada más, así el formulario conserva lo que estabas escribiendo.
+  enVivoEscuchar(["dbo.TransaccionesFirmadas"], async () => {
+    let fresco;
+    try { fresco = await api("/api/firma"); } catch { return; }
+    const caja = $("#f-docs");
+    const tbody = caja && caja.querySelector("tbody");
+    if (!tbody) return; // la vista ya cambió
+    const nuevas = fresco.filas || [];
+    tbody.innerHTML = cuerpoDocs(nuevas) || `<tr><td colspan="${esDba ? 9 : 8}" class="nulo">Todavía no hay documentos firmados.</td></tr>`;
+    $("#f-cuenta").textContent = `${nuevas.length} documentos`;
+    conectarDemostracion();
+  });
 }
 
 /* ---------------- cifrado ---------------- */
@@ -1126,7 +1143,8 @@ async function vistaColumnas() {
   }
 
   const filas = d.filas || [];
-  const cuerpo = filas
+  // Las filas se arman aparte: el aviso del motor repinta solo la tabla.
+  const cuerpoDocs = (filas) => filas
     .map(
       (f) => `<tr>
         <td data-col="ID" class="num">${esc(f.TarjetaID)}</td>
@@ -1166,18 +1184,18 @@ async function vistaColumnas() {
       <p class="muted" id="k-msg" style="margin-top: 8px"></p>
     </div>
 
-    <div class="card">
+    <div class="card" id="k-tarjetas">
       <div class="row" style="justify-content: space-between">
         <div>
           <h3>Tarjetas almacenadas</h3>
           <p class="muted">Consultado como <span class="mono">${esc(d.principal)}</span>. Solo se ve el binario cifrado y los últimos 4 como referencia.</p>
         </div>
-        <span class="badge ok">${filas.length} registros</span>
+        <span class="badge ok" id="k-cuenta">${filas.length} registros</span>
       </div>
       <div class="tabla-wrap" style="margin-top: 12px">
         <table class="datos apilada">
           <thead><tr><th>ID</th><th>Cliente</th><th>Tarjeta</th><th>Número cifrado</th><th>CVV cifrado</th><th>Alta</th><th class="acciones">Prueba</th></tr></thead>
-          <tbody>${cuerpo || `<tr><td colspan="7" class="nulo">Sin registros.</td></tr>`}</tbody>
+          <tbody>${cuerpoDocs(filas) || `<tr><td colspan="7" class="nulo">Sin registros.</td></tr>`}</tbody>
         </table>
       </div>
     </div>
@@ -1196,12 +1214,14 @@ async function vistaColumnas() {
           cvv: $("#k-cvv").value,
         }),
       });
+      // La tabla se repinta sola con el aviso del motor: acá no se refresca.
       msg(`Tarjeta ${r.tarjetaId} guardada cifrada.`);
-      refrescarUnaVez(vistaColumnas);
+      $("#k-numero").value = "";
+      $("#k-cvv").value = "";
     } catch (ex) { msg(ex.message); }
   });
 
-  $("#vista").querySelectorAll("[data-descifrar]").forEach((b) =>
+  const conectarDescifrar = () => $("#vista").querySelectorAll("[data-descifrar]").forEach((b) =>
     b.addEventListener("click", async () => {
       const id = Number(b.dataset.descifrar);
       const caja = $("#k-resultado");
@@ -1229,8 +1249,21 @@ async function vistaColumnas() {
     })
   );
 
-  // Al guardar una tarjeta desde otra pestaña, la tabla se relee sola.
-  enVivoEscuchar(["dbo.TarjetasCifradas"], () => vistaColumnas());
+  conectarDescifrar();
+
+  // Un solo camino para releer: el aviso de /api/eventos. Se repinta la tabla
+  // de tarjetas y el formulario queda con lo que estabas escribiendo.
+  enVivoEscuchar(["dbo.TarjetasCifradas"], async () => {
+    let fresco;
+    try { fresco = await api("/api/columnas"); } catch { return; }
+    const caja = $("#k-tarjetas");
+    const tbody = caja && caja.querySelector("tbody");
+    if (!tbody) return; // la vista ya cambió
+    const nuevas = fresco.filas || [];
+    tbody.innerHTML = cuerpoDocs(nuevas) || `<tr><td colspan="7" class="nulo">Sin registros.</td></tr>`;
+    $("#k-cuenta").textContent = `${nuevas.length} registros`;
+    conectarDescifrar();
+  });
 }
 
 /* ---------------- altas dentro de las vistas de tabla ---------------- */
@@ -1274,6 +1307,13 @@ function enVivoEscuchar(tablas, alCambiar) {
   suscripcion = { tablas: tablas.map((t) => String(t).toLowerCase()), alCambiar };
   if (enVivo) return;
   enVivo = new EventSource("/api/eventos");
+  enVivo.addEventListener("open", () => {
+    // Si la conexión se cayó, al volver se relee lo que pudo cambiar mientras
+    // no había aviso: el mismo camino del evento, sin sondeo.
+    if (enVivoCaido && suscripcion) refrescarUnaVez(suscripcion.alCambiar);
+    enVivoCaido = false;
+  });
+  enVivo.addEventListener("error", () => { enVivoCaido = true; });
   enVivo.addEventListener("cambio", (e) => {
     if (!suscripcion) return;
     let aviso;
