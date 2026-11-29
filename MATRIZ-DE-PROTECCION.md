@@ -5,7 +5,7 @@ Documento de la **Fase 1** (Unidad 1, §1.8: dominios de protección y matrices 
 La matriz es una **fotografía** del estado de protección (Lampson, §1.8.2): si cambia un `GRANT`, una máscara o un rol, este documento debe actualizarse. La sección 11 indica qué declaración SQL respalda cada celda para que la revisión sea mecánica.
 
 - **Instancia:** SQL Server 2022 Developer, base `BancoAndino`.
-- **Estado:** verificado el 27/11/2026 contra los scripts `app/sql/01` a `09`.
+- **Estado:** verificado contra los scripts `app/sql/01` a `20`; la última revisión de las celdas fue el 27/11/2026.
 - **Alcance:** objetos de la base y del motor que protegen datos del caso. Quedan fuera la red, el sistema operativo y la alta disponibilidad (declarados fuera de alcance en el informe).
 
 ---
@@ -152,7 +152,7 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 - **TC `L, X(d)`** — Comprueba que el descifrado está denegado para los roles operativos; su propio `X` falla igual porque no tiene `C` sobre la clave. Es una prueba negativa, no una necesidad de negocio.
 - **TF `L`** — Revisa firmas e integridad sin poder alterar ni restaurar.
 - **RA `L`** — Lee la bitácora para auditar accesos; no la modifica ni la borra.
-- **MS `L`** — Revisa la ACL y las máscaras vigentes (objetivo; hoy no hay pantalla para el auditor).
+- **MS `L`** — Revisa la ACL y las máscaras vigentes. B5 cerrada: `18_metadatos.sql` y la pantalla *Metadatos y ACL*.
 - **UA, KC `—`** — No administra cuentas ni claves.
 
 ### DBA (D)
@@ -346,7 +346,7 @@ Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA 
 | `tools/verificar-ci-local.sh` | Réplica local del workflow de CI sobre un contenedor limpio. |
 | `app/Program.cs` | `PA`, `IMPERSONATE`, PBKDF2, cookie `HttpOnly`, TLS, CSRF, XMLDSig con cadena de CA y los controles de rol como defensa en profundidad. |
 | `app/wwwroot/app.js` | Menú filtrado por rol, inferencia DDM, SQLi, auditoría con denegados, metadatos, Always Encrypted y XMLDSig. |
-| `tests/BancoAndino.Tests/ApiTests.cs` + `LimitacionesTests.cs` | 24 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría y demostraciones. |
+| `tests/BancoAndino.Tests/ApiTests.cs` (25) + `LimitacionesTests.cs` (5) + `AltasTests.cs` (2) | 32 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría, catálogos y demostraciones. |
 
 **Mantenimiento:** todo cambio de permiso, máscara o rol debe actualizar la sección 5 y la fila correspondiente de la sección 11 en el mismo commit. Si el cambio altera el diseño, se actualiza también la sección 6.
 
@@ -373,4 +373,4 @@ La matriz implementada (§5) es la que el motor concede hoy; §6 conserva la int
 | Sesiones en memoria del proceso | **Cerrada** | `dbo.SesionesApp` guarda el SHA-256 del token; caducidad deslizante/absoluta y revocación las aplica el motor. `La_sesion_sobrevive_a_otro_proceso_de_la_aplicacion`, `La_revocacion_global_alcanza_a_otras_sesiones_y_procesos`. |
 | Certificado XMLDSig efímero | **Cerrada (CA local)** | `pki/crear-pki.ps1` emite el certificado desde una CA raíz; la app valida con `X509Chain` y `CustomRootTrust`. `La_firma_xmldsig_se_valida_contra_la_raiz_de_la_CA`. |
 | Restauración solo en la misma instancia | **Cerrada** | `tools/verificar-restauracion-otra-instancia.sh`: contenedor limpio, SMK propia, certificado importado, `ENCRYPTED`, AES 256, `DBCC CHECKDB`, conteos y firmas. |
-| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre 24/24 pruebas. La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |
+| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre las 32 pruebas; la última corrida registrada dio 27/27, antes de sumar las pruebas de catálogos. La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |
