@@ -105,24 +105,17 @@ p { margin: 0; }
   margin-bottom: 22px;
 }
 
-.membrete { display: flex; gap: 14px; align-items: center; }
+.membrete { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 
-.sigla {
-  flex: 0 0 auto;
-  width: 48px;
-  height: 48px;
-  display: grid;
-  place-items: center;
-  font-family: var(--display);
-  font-weight: 700;
-  font-size: 1rem;
-  letter-spacing: 0.04em;
-  color: var(--verde);
-  border: 2px solid var(--verde);
-  border-radius: 1px;
-  box-shadow: inset 0 0 0 2px var(--hoja), inset 0 0 0 3px var(--verde);
+/* La marca ya trae el wordmark: el h1 no repite el nombre en texto. */
+.marca-titulo { line-height: 0; }
+.marca-logo {
+  display: block;
+  width: auto;
+  height: 120px;
+  /* El JPEG viene sobre blanco: se funde con el papel de la hoja. */
+  mix-blend-mode: multiply;
 }
-.sigla.chica { width: 38px; height: 38px; font-size: 0.82rem; }
 
 h1 {
   font-family: var(--display);
@@ -289,6 +282,13 @@ button.mini { padding: 6px 10px; font-size: 0.62rem; }
   border-bottom: 2px solid var(--tinta);
 }
 .marca { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.marca-icono {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  object-fit: cover;
+}
 .marca strong {
   display: block;
   font-family: var(--display);
