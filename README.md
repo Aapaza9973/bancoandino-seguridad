@@ -175,7 +175,7 @@ bash tools/mediciones/medir-plan.sh      # planes de ejecución
 
 ## Integración continua
 
-`.github/workflows/ci-bancoandino.yml` levanta SQL Server 2022 en un contenedor Linux, crea la carpeta de auditoría, aplica `01`, `03`, `05`, `06`, `10`, `13`, `17`, `18`, `02` (con `AuditDir` de Linux), `40_tde_ci`, `50_seed_ci`, `14`, `15` y `16`, y corre las pruebas con el login **`app_bancoandino`** (no `sa`).
+`.github/workflows/ci-bancoandino.yml` levanta SQL Server 2022 en un contenedor Linux, crea la carpeta de auditoría, aplica `01`, `03`, `05`, `06`, `10`, `13`, `17`, `18`, `19`, `02` (con `AuditDir` de Linux), `40_tde_ci`, `50_seed_ci`, `14`, `15` y `16`, y corre las pruebas con el login **`app_bancoandino`** (no `sa`).
 
 Como GitHub Actions no puede correr en esta cuenta, el mismo flujo está replicado y **verificado** en local:
 
@@ -183,9 +183,9 @@ Como GitHub Actions no puede correr en esta cuenta, el mismo flujo está replica
 bash tools/verificar-ci-local.sh
 ```
 
-Levanta un contenedor limpio, aplica la secuencia completa y corre las 32 pruebas. La última corrida registrada dio `Correctas! 27/27`, antes de sumar las pruebas de `/api/catalogos` y `/api/altas`; no se repitió porque Docker no está disponible en este equipo. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Levanta un contenedor limpio, aplica la secuencia completa y corre las 32 pruebas. La última corrida registrada (29/11/2026) dio `Correctas! 32/32`, con 0 errores y 5 s de duración. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
 
-> Estado remoto: el job sigue sin ejecutarse porque la cuenta de GitHub está bloqueada por facturación (`github.com/settings/billing`). La lógica del workflow está validada en local (contenedor + 27/27 en la última corrida registrada), no en los servidores de GitHub.
+> Estado remoto: el job sigue sin ejecutarse porque la cuenta de GitHub está bloqueada por facturación (`github.com/settings/billing`). La lógica del workflow está validada en local (contenedor + 32/32 en la última corrida registrada), no en los servidores de GitHub.
 
 ## Mapa control → archivo
 
@@ -248,4 +248,4 @@ api.http                  peticiones manuales
 2. **El lector de auditoría firmado tiene `CONTROL SERVER`** (`CertAuditoriaLogin`). Es la única forma de que `fn_get_audit_file` funcione sin dárselo a la app, pero el procedimiento es un objeto de alto valor: su uso se audita desde `AuditSpec_LectorFirmado` (`15_auditoria_objetos.sql`) y su firma debe revisarse al cambiarlo.
 3. **Always Encrypted depende del almacén de certificados de Windows.** Para Linux o nube hay que cambiar el proveedor a Azure Key Vault; las columnas, la CEK y la app no cambian. Además protege del motor y del backup, no del proceso que abre la CMK.
 4. **La CA de firma es local.** El camino criptográfico (certificado emitido por una CA, cadena validada con `CustomRootTrust`) es el de producción; el certificado lo emite `pki/crear-pki.ps1`, no una CA pública. La app informa `origen` y `emisor` para que no se confunda con uno emitido por una CA externa.
-5. **La corrida remota del CI depende de la facturación de GitHub.** Todas las corridas registradas están en `failure`: el job no llega a arrancar (sin runner asignado, sin pasos y sin log), así que el bloqueo es de la cuenta, no del workflow. La lógica está replicada y validada en local con `tools/verificar-ci-local.sh` (27/27 sobre un contenedor limpio en la última corrida).
+5. **La corrida remota del CI depende de la facturación de GitHub.** Todas las corridas registradas están en `failure`: el job no llega a arrancar (sin runner asignado, sin pasos y sin log), así que el bloqueo es de la cuenta, no del workflow. La lógica está replicada y validada en local con `tools/verificar-ci-local.sh` (32/32 sobre un contenedor limpio en la última corrida).
