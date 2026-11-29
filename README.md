@@ -175,7 +175,7 @@ bash tools/mediciones/medir-plan.sh      # planes de ejecución
 
 ## Integración continua
 
-`.github/workflows/ci-bancoandino.yml` levanta SQL Server 2022 en un contenedor Linux, crea la carpeta de auditoría, aplica `01`, `03`, `05`, `06`, `10`, `13`, `17`, `18`, `19`, `02` (con `AuditDir` de Linux), `40_tde_ci`, `50_seed_ci`, `14`, `15` y `16`, y corre las pruebas con el login **`app_bancoandino`** (no `sa`).
+`.github/workflows/ci-bancoandino.yml` levanta SQL Server 2022 en un contenedor Linux, crea la carpeta de auditoría, aplica `01`, `03`, `05`, `06`, `10`, `13`, `17`, `18`, `19`, `20`, `02` (con `AuditDir` de Linux), `40_tde_ci`, `50_seed_ci`, `14`, `15` y `16`, y corre las pruebas con el login **`app_bancoandino`** (no `sa`).
 
 Como GitHub Actions no puede correr en esta cuenta, el mismo flujo está replicado y **verificado** en local:
 
