@@ -67,14 +67,14 @@ Convenciones de las tablas siguientes:
 
 ## 4. Reglas de negocio modeladas
 
-1. **Cajero:** lee clientes y transacciones para atender al público; **no** accede a empleados ni a usuarios de la aplicación.
-2. **Supervisor:** las mismas lecturas que el cajero; tampoco accede a empleados.
+1. **Cajero:** lee clientes y transacciones para atender al público; de empleados solo las columnas de atención (sin `Salario`); da de alta clientes y no accede a usuarios de la aplicación.
+2. **Supervisor:** lee clientes (sin `NumeroTarjeta`) y transacciones; de empleados solo las columnas de atención (sin `Salario`) y da de alta empleados.
 3. **Riesgos:** lee todo y ve los **valores reales** (`UNMASK`); descifra tarjeta y CVV porque administra la clave.
 4. **Auditor:** lee todo **enmascarado**, incluida la bitácora; no descifra, no modifica y no administra.
 5. **DBA:** administra estructura, máscaras, permisos y claves, pero **no lee el contenido** de los datos de negocio (separación de funciones).
 6. **Proceso de la aplicación:** autentica, firma y cifra; **no** consulta datos de negocio por su cuenta, sino que suplanta al usuario de base.
 7. **Auditoría:** ningún sujeto humano escribe ni borra el registro; lo escribe el motor y nadie puede editarlo.
-8. **Escrituras de negocio:** ningún sujeto tiene `E` ni `B` directo sobre `Clientes`, `Transacciones` o `Empleados`; las altas de tarjetas y la firma pasan por procedimientos (`X`), no por `INSERT`/`UPDATE` de tabla.
+8. **Escrituras de negocio:** nadie tiene `UPDATE` ni `DELETE` directo sobre `Clientes`, `Transacciones` o `Empleados`. El único `INSERT` directo es el alta: `rol_cajero` en `Clientes` y `rol_supervisor` en `Empleados` (`19_altas.sql`), ejecutado tras `EXECUTE AS USER`; las altas de tarjeta y la firma pasan por procedimientos (`X`).
 
 ---
 
@@ -84,14 +84,14 @@ Lo que SQL Server concede **hoy**, tal como queda configurado por `01_esquema.sq
 
 | Sujeto | CL | TX | EM | UA | TC | TF | RA | KC | MS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **C** Cajero | `L*` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `—` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
+| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
+| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
 | **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `—` | `C` | `—` |
 | **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L†` | `—` | `—` |
 | **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `L` |
 | **PA** Aplicación | `—` | `—` | `—` | `L,E` | `X(g)` | `L, X(f)` | `L†` | `—` | `L` |
 
-**Lectura de la tabla.** Las seis filas están acotadas: ninguna tiene `E` ni `B` sobre datos de negocio. `D` conserva solo `VIEW DEFINITION` (`MS L`) y `EXECUTE` sobre alterar/restaurar; no lee datos ni abre claves. `PA` no lee `CL`, `TX` ni `EM`: suplanta al usuario y el motor decide. La auditoría se lee con un procedimiento firmado (`†`), no con `SELECT` directo sobre el archivo.
+**Lectura de la tabla.** Las seis filas están acotadas: ninguna tiene `UPDATE` ni `DELETE` sobre datos de negocio; el único `E` es el `INSERT` de alta de clientes (cajero) y empleados (supervisor). `D` conserva solo `VIEW DEFINITION` (`MS L`) y `EXECUTE` sobre alterar/restaurar; no lee datos ni abre claves. `PA` no lee `CL`, `TX` ni `EM`: suplanta al usuario y el motor decide. La auditoría se lee con un procedimiento firmado (`†`), no con `SELECT` directo sobre el archivo.
 
 Las secciones 6 a 10 conservan el diseño y su justificación; la 11 contrasta celda por celda y la 16 registra el cierre de brechas.
 
@@ -103,8 +103,8 @@ Diseño al que debe converger la implementación. Las celdas de **D** y **PA** s
 
 | Sujeto | CL | TX | EM | UA | TC | TF | RA | KC | MS |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **C** Cajero | `L*` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `—` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
+| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
+| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
 | **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `—` | `C` | `—` |
 | **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L` | `—` | `L` |
 | **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `L` |
@@ -122,7 +122,7 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 
 ### Cajero (C)
 
-- **CL `L*`** — Atiende consultas y reclamos: necesita identificar al cliente y ver su saldo, pero no la tarjeta completa ni el contacto real. El `SELECT` es sobre la tabla; las máscaras de `01_esquema.sql` §2 hacen el resto. Se lee **enmascarado**, no se le niega la lectura: sin `L` no podría atender.
+- **CL `L*`** — Atiende consultas y reclamos: necesita identificar al cliente y ver su saldo, pero no la tarjeta completa ni el contacto real. El `SELECT` es sobre la tabla; las máscaras de `01_esquema.sql` §2 hacen el resto. Se lee **enmascarado**, no se le niega la lectura: sin `L` no podría atender. El motor le concede además `INSERT` para el alta de clientes (`19_altas.sql`), que corre tras suplantar al cajero.
 - **TX `L`** — Consulta movimientos para responder por una operación; no los registra. La caja de este caso no concilia, así que `E` no tiene justificación.
 - **EM `L* (sin Salario)`** — Necesita identificar al empleado que atiende un trámite (nombre, cargo, contacto), pero no su sueldo. El `GRANT` es por columna sobre las cinco columnas de atención y el `DENY` por columna sobre `Salario`; ese `DENY` sobrevive a un `GRANT` de tabla futuro.
 - **UA `—`** — No administra cuentas de la consola.
@@ -133,7 +133,7 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 ### Supervisor (S)
 
 - **CL `L* (sin NumeroTarjeta)`, TX `L`, TC `L, X(d)`, TF `L`** — Las mismas necesidades operativas que el cajero: supervisa la caja, no la reemplaza. No se le agregó ningún derecho por jerarquía. La columna de tarjeta se le niega por columna: no la ve ni enmascarada.
-- **EM `—` (sin GRANT)** — No hay `DENY`: la ausencia de permiso ya deniega. Se modela distinto al cajero a propósito, para mostrar que `DENY` y “sin permiso” producen el mismo efecto hoy, pero `DENY` es explícito y sobrevive a un `GRANT` futuro.
+- **EM `L (sin Salario)`, `E` (alta)** — Da de alta empleados y necesita identificarlos sin ver el sueldo: `19_altas.sql` concede `SELECT` sobre las columnas de atención, `INSERT` sobre la tabla y `DENY SELECT (Salario)`. El `DENY` por columna sobrevive a un `GRANT` de tabla futuro.
 - **UA, RA, KC, MS `—`** — Igual que el cajero.
 
 ### Riesgos (R)
@@ -184,7 +184,7 @@ Casos del diseño en los que un derecho “razonable a primera vista” se negó
 4. **DBA sin `L` ni `C` sobre Clientes, Transacciones y Empleados.** Es el caso más incómodo y el más importante: administrar permisos no requiere leer el contenido. Si conservara `db_owner`, podría leer todo y la separación de funciones desaparecería.
 5. **Nadie con `E` ni `B` sobre la auditoría.** Si el DBA pudiera escribir o borrar el registro, podría ocultar sus propias acciones y la auditoría perdería valor probatorio.
 6. **`PA` sin `L` sobre datos de negocio.** Si la aplicación leyera las tablas con su propia cuenta, el `EXECUTE AS USER` sería decorativo: el motor nunca evaluaría los permisos del usuario.
-7. **Nadie con `E` sobre tablas de negocio.** Las escrituras pasan por `usp_GuardarTarjeta` y `usp_FirmarTransaccion`; no hay `INSERT`/`UPDATE` directo sobre `Clientes`, `Transacciones` ni `Empleados`. El derecho es sobre la operación (`X`), no sobre la tabla.
+7. **Nadie con `UPDATE` ni `DELETE` sobre tablas de negocio.** Las escrituras de tarjeta y la firma pasan por `usp_GuardarTarjeta` y `usp_FirmarTransaccion`; el único `INSERT` directo es el alta de clientes (cajero) y empleados (supervisor) en `19_altas.sql`.
 
 ---
 
@@ -192,9 +192,9 @@ Casos del diseño en los que un derecho “razonable a primera vista” se negó
 
 La misma matriz, guardada “por columnas”. Es la forma en que SQL Server la almacena realmente en `sys.database_permissions`.
 
-- **CL — Clientes:** Cajero (`L*`), Supervisor (`L*`, sin `NumeroTarjeta`), Riesgos (`L`), Auditor (`L*`). DBA y `PA` sin acceso.
+- **CL — Clientes:** Cajero (`L*, E` de alta), Supervisor (`L*`, sin `NumeroTarjeta`), Riesgos (`L`), Auditor (`L*`). DBA y `PA` sin acceso.
 - **TX — Transacciones:** Cajero (`L`), Supervisor (`L`), Riesgos (`L`), Auditor (`L`). DBA y `PA` sin acceso.
-- **EM — Empleados:** Cajero (`L*`, sin `Salario`), Riesgos (`L`), Auditor (`L*`). Supervisor, DBA y `PA` sin acceso.
+- **EM — Empleados:** Cajero (`L*`, sin `Salario`), Supervisor (`L` sin `Salario`, `E` de alta), Riesgos (`L`), Auditor (`L*`). DBA y `PA` sin acceso.
 - **UA — UsuariosApp:** `PA` (`L, E`). Ningún rol de negocio ni el DBA tienen acceso directo.
 - **TC — TarjetasCifradas:** Cajero (`L, X(d)`), Supervisor (`L, X(d)`), Riesgos (`L, X(d)`), Auditor (`L, X(d)`), `PA` (`X(g)`). DBA sin acceso.
 - **TF — TransaccionesFirmadas:** Cajero (`L`), Supervisor (`L`), Riesgos (`L`), Auditor (`L`), DBA (`X(a)`), `PA` (`L, X(f)`).
@@ -210,8 +210,8 @@ La misma matriz, guardada “por columnas”. Es la forma en que SQL Server la a
 
 La misma matriz, guardada “por filas”. Es lo que la consola muestra en `/api/sesion`, que deriva los permisos efectivos con `fn_my_permissions` dentro del contexto del usuario.
 
-- **Cajero:** `{CL: L*}`, `{TX: L}`, `{EM: L*, sin Salario}`, `{TC: L, X(d)}`, `{TF: L}`.
-- **Supervisor:** `{CL: L*, sin NumeroTarjeta}`, `{TX: L}`, `{TC: L, X(d)}`, `{TF: L}`.
+- **Cajero:** `{CL: L*, E (alta)}`, `{TX: L}`, `{EM: L*, sin Salario}`, `{TC: L, X(d)}`, `{TF: L}`.
+- **Supervisor:** `{CL: L*, sin NumeroTarjeta}`, `{TX: L}`, `{EM: L sin Salario, E (alta)}`, `{TC: L, X(d)}`, `{TF: L}`.
 - **Riesgos:** `{CL: L}`, `{TX: L}`, `{EM: L}`, `{TC: L, X(d)}`, `{TF: L}`, `{KC: C}`.
 - **Auditor:** `{CL: L*}`, `{TX: L}`, `{EM: L*}`, `{TC: L, X(d)}`, `{TF: L}`, `{RA: L}`, `{MS: L}`.
 - **DBA:** `{TF: X(a)}`, `{MS: L}`; sin `L`, `C`, `E` ni `B` sobre datos, claves o auditoría directa.
@@ -231,7 +231,8 @@ Qué hay en el motor para cada celda de la matriz objetivo. **Estado:** ✅ impl
 | S → CL `L*` sin `NumeroTarjeta` | `GRANT SELECT (ClienteID, Nombre, CI, Email, Telefono, SaldoCuenta)` + `DENY SELECT (NumeroTarjeta)` | ✅ |
 | R → CL `L` | `GRANT UNMASK TO rol_riesgos` | ✅ |
 | C → EM `L*` sin `Salario` | `GRANT SELECT (EmpleadoID, Nombre, CI, Cargo, EmailCorporativo)` + `DENY SELECT (Salario)` | ✅ |
-| S → EM `—` | Sin `GRANT` a `rol_supervisor` | ✅ |
+| S → EM `L` sin `Salario`, `E` (alta) | `GRANT INSERT ON dbo.Empleados` + `GRANT SELECT` por columna + `DENY SELECT (Salario)` (`19_altas.sql`) | ✅ |
+| C → CL `E` (alta) | `GRANT INSERT ON dbo.Clientes` a `rol_cajero` (`19_altas.sql`) | ✅ |
 | R, A → EM `L` / `L*` | `GRANT SELECT` + máscaras; `A` sin `UNMASK` | ✅ |
 | C, S, R, A → TX `L` | `GRANT SELECT ON dbo.Transacciones` | ✅ |
 | C, S, R, A → TC `L` | `GRANT SELECT ON dbo.TarjetasCifradas` | ✅ |
@@ -318,7 +319,7 @@ Mínimo privilegio y separación de funciones: administrar permisos no requiere 
 Podría modificar `SaldoCuenta` para inflar un saldo o cambiar `NumeroTarjeta` para desviar una transferencia; con `B` sobre `Transacciones`, borrar el rastro de la operación. Hoy no tiene ni `E` ni `B`: solo `L*`.
 
 **4. ¿Qué diferencia hay entre el registro de auditoría y los demás objetos?**
-Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA pudiera editarlo, podría borrar sus propias huellas y el registro perdería valor probatorio. Hoy se lee con `usp_LeerAuditoria`, firmado por `CertAuditoria` (que sí tiene `CONTROL SERVER`); la app solo recibe `EXECUTE`, y el procedimiento es un objeto de alto valor que debe auditarse.
+Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA pudiera editarlo, podría borrar sus propias huellas y el registro perdería valor probatorio. Hoy se lee con `usp_LeerAuditoria`, firmado por `CertAuditoria` (que sí tiene `CONTROL SERVER`); la app solo recibe `EXECUTE`, y el procedimiento es un objeto de alto valor: cada uso queda registrado por `AuditSpec_LectorFirmado` (`15_auditoria_objetos.sql`).
 
 ---
 
@@ -340,6 +341,8 @@ Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA 
 | `app/sql/16_always_encrypted.sql` | Tabla `ClientesAE` con CEK y permisos; SQL dinámico para poder ejecutarse sin CEK. |
 | `app/sql/17_sesiones.sql` | `dbo.SesionesApp` y procedimientos de alta, validación, cierre y revocación global. |
 | `app/sql/18_metadatos.sql` | `VIEW DEFINITION` para `rol_auditor` y verificación en su contexto (B5). |
+| `app/sql/19_altas.sql` | `INSERT` de alta para `rol_cajero` (`Clientes`) y `rol_supervisor` (`Empleados`, con `SELECT` sin `Salario`). |
+| `app/sql/20_catalogos.sql` | Catálogos de la consola (tipos, tablas, máscaras, permisos, formularios y XML de ejemplo) como datos en el motor. |
 | `pki/crear-pki.ps1` + `pki/crear-cmk.ps1` | CA raíz y certificado de firma XMLDSig; certificado CMK de Always Encrypted. |
 | `tools/AeSetup` | Genera la CEK, registra CMK/CEK y siembra `ClientesAE` con el driver. |
 | `tools/verificar-restauracion-otra-instancia.sh` | Restauración verificada en un contenedor limpio con SMK propia. |

@@ -195,6 +195,8 @@ Levanta un contenedor limpio, aplica la secuencia completa y corre las 32 prueba
 | Mínimo privilegio y separación de funciones | `01_esquema.sql` §4, `13_admin_procs.sql`, `Program.cs` | Administración | `La_cuenta_de_aplicacion_no_es_sysadmin_ni_db_owner`, `El_dba_no_lee_datos_por_su_cuenta` |
 | Permisos por columna | `01_esquema.sql` §4, `/api/datos/{tabla}` | Clientes / Empleados | `Cajero_lee_empleados_pero_no_la_columna_salario` |
 | Metadatos y ACL para el auditor (B5) | `18_metadatos.sql`, `/api/metadatos` | Metadatos y ACL | `El_auditor_lee_la_acl_y_las_mascaras_sin_poder_cambiarlas` |
+| Altas con el permiso en el motor | `19_altas.sql`, `/api/clientes`, `/api/empleados` | Clientes / Empleados | `Alta_de_cliente_devuelve_201_y_la_fila_queda_en_la_base`, `Alta_de_empleado_devuelve_201_y_la_fila_queda_en_la_base` |
+| Catálogos de la consola | `20_catalogos.sql`, `/api/catalogos`, `/api/altas` | Listas y formularios de la consola | — |
 | SQLi comparada | `10_demo_sqli.sql`, `/api/demo/sqli` | SQL injection | `La_demo_de_sqli_muestra_la_diferencia` |
 | Auditoría de accesos y escrituras | `02_auditoria.sql`, `14_auditoria_lector.sql`, `15_auditoria_objetos.sql`, `/api/auditoria` | Auditoría | `La_auditoria_registra_accesos_denegados`, `La_auditoria_cubre_las_escrituras_de_datos` |
 | Inferencia por `WHERE` | `/api/demo/inferencia`, `app.js` | Inferencia DDM | `Inferencia_por_umbral_revela_el_saldo_real` |
@@ -233,7 +235,7 @@ COMPARACION-CIFRADO.md    TDE vs. columna vs. frase de paso vs. Always Encrypted
 app/                      API mínima + frontend estático
   Program.cs              endpoints, login PBKDF2, sesión en base, TLS, suplantación, XMLDSig
   wwwroot/                index.html, styles.css, app.js
-  sql/                    01→18 modelo de seguridad
+  sql/                    01→20 modelo de seguridad y catálogos
   sql/ci/                 variantes para el contenedor de integración continua
 pki/                      scripts de CA y CMK (las claves generadas no se versionan)
 tools/                    AeSetup, verificaciones de restauración y CI, y arnés de medición

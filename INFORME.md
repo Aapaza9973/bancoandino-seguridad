@@ -72,14 +72,14 @@ El proceso de la aplicación **no lee las tablas de negocio por su cuenta**: par
 
 | Sujeto | Clientes | Transacciones | Empleados | Tarjetas | Auditoría | Claves | Metadatos |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Cajero | `L*` | `L` | `L*` sin `Salario` | `L`, descifra | — | — | — |
-| Supervisor | `L*` sin `NumeroTarjeta` | `L` | — | `L`, descifra | — | — | — |
+| Cajero | `L*, E` | `L` | `L*` sin `Salario` | `L`, descifra | — | — | — |
+| Supervisor | `L*` sin `NumeroTarjeta` | `L` | `L` sin `Salario`, `E` | `L`, descifra | — | — | — |
 | Riesgos | `L` | `L` | `L` | `L`, descifra | — | `C` | — |
 | Auditor | `L*` | `L` | `L*` | `L` | `L` (por procedimiento firmado) | — | `L` |
 | DBA | — | — | — | — | — | — | `L` |
 | Proceso | — | — | — | guarda | lee (firmado) | — | `L` |
 
-`L*` es lectura enmascarada por DDM. **Ningún sujeto tiene escritura ni borrado directo sobre las tablas de negocio**: las altas de tarjeta y la firma pasan por procedimientos, y la auditoría solo la escribe el motor.
+`L*` es lectura enmascarada por DDM. **Ningún sujeto tiene `UPDATE` ni `DELETE` directo sobre las tablas de negocio**: el único `INSERT` directo es el alta (cajero en `Clientes` y supervisor en `Empleados`, `19_altas.sql`), que se ejecuta suplantando al principal; las altas de tarjeta y la firma pasan por procedimientos, y la auditoría solo la escribe el motor.
 
 ### 4.3 Denegaciones deliberadas
 
