@@ -2,7 +2,7 @@
 
 Documento de cierre del proyecto de **Seguridad Informática**: una consola ASP.NET Core 9 contra **SQL Server 2022** donde los controles los aplica el motor, no el código. Cada consulta viaja como el usuario de base que corresponde (`EXECUTE AS USER`), así que lo que se ve en pantalla es el veredicto real de SQL Server: lo que concede, lo que enmascara y lo que niega.
 
-Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo publicados por encima del punto de partida (`4d167a7`) y sincronizada con `origin/main`.
+Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); al cierre, la rama queda por delante de `origin/main`, todavía sin publicar.
 
 ## 1. Punto de partida y objetivo
 
@@ -39,6 +39,8 @@ Todo vive en `BancoAndino` y se construye con veinte scripts idempotentes en `ap
 | Always Encrypted | `16`, `tools/AeSetup` | CMK en `CurrentUser\My`, CEK RSA-OAEP, tabla con columnas deterministas y aleatorias |
 | Sesiones | `17` | `dbo.SesionesApp` con SHA-256 del token y cinco procedimientos |
 | Metadatos | `18` | `VIEW DEFINITION` para `rol_auditor` y verificación en su contexto |
+| Altas | `19` | `GRANT INSERT` a `rol_cajero` en `Clientes` y a `rol_supervisor` en `Empleados`; el alta corre suplantando al principal |
+| Catálogos | `20` | Tipos, tablas de negocio, columnas enmascarables, permisos, acciones, formularios y XML de ejemplo como datos; la API los lee en cada uso |
 
 La aplicación se conecta como **`app_bancoandino`**, sin roles fijos: `IMPERSONATE` sobre los cinco usuarios de demostración, `EXECUTE` acotado y `CONTROL` solo sobre el certificado TDE. `dba_admin` tampoco es `db_owner`: administra a través de procedimientos y no puede leer las tablas de negocio.
 
@@ -119,7 +121,7 @@ Las mediciones de rendimiento se reproducen con los scripts de `tools/mediciones
 # 1) Base y modelo (como sysadmin, en orden)
 sqlcmd -S localhost -i app/sql/01_esquema.sql
 sqlcmd -S localhost -i app/sql/02_auditoria.sql -v AuditDir='C:\AuditLogs\BancoAndino\'
-# … 03 a 18
+# … 03 a 20
 
 # 2) Claves del cliente
 powershell -NoProfile -ExecutionPolicy Bypass -File pki/crear-pki.ps1
@@ -137,7 +139,7 @@ bash tools/verificar-restauracion-otra-instancia.sh
 
 ## 9. Estado del repositorio
 
-- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`), todos publicados en `origin/main`: seis de código y los de documentación (este archivo, el informe y sus altas en el README).
-- Árbol de trabajo limpio y sincronizado con `origin/main`.
+- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): seis de código y los de documentación (este archivo, el informe y sus altas en el README). Al cierre la rama quedó **por delante de `origin/main`**, sin publicar.
+- Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado. La rama no está sincronizada con `origin/main` hasta que se haga el push.
 - La aplicación corre en `http://127.0.0.1:5080` con el preview abierto.
 - Documentación viva en el repo: `README.md` (puesta en marcha, mapa control → archivo, endpoints), este `DESARROLLO.md` (cierre, mediciones y decisiones), `INFORME.md` (entregable de la materia), `MATRIZ-DE-PROTECCION.md` (§16 cierre de brechas) y `COMPARACION-CIFRADO.md`.

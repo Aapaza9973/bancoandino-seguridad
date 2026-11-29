@@ -1,6 +1,6 @@
 # Informe del proyecto — Banco Andino
 
-**Materia:** Seguridad Informática · **Instancia:** SQL Server 2022 Developer, base `BancoAndino` · **Aplicación:** ASP.NET Core 9 · **Fecha:** 28 de noviembre de 2026 · **Repositorio:** `github.com/Aapaza9973/bancoandino-seguridad` (rama `main`)
+**Materia:** Seguridad Informática · **Instancia:** SQL Server 2022 Developer, base `BancoAndino` · **Aplicación:** ASP.NET Core 9 · **Fecha:** 29 de noviembre de 2026 · **Repositorio:** `github.com/Aapaza9973/bancoandino-seguridad` (rama `main`)
 
 ## Resumen ejecutivo
 
@@ -8,7 +8,7 @@ El proyecto construye una consola de seguridad sobre una base bancaria ficticia 
 
 Sobre una única base se demuestran y verifican: matriz de protección con ACL y capacidades, mínimo privilegio efectivo (la aplicación no es `sysadmin` ni `db_owner`), permisos por columna, enmascaramiento dinámico y su inferencia por `WHERE`, inyección SQL comparada, auditoría a archivo con accesos denegados y escrituras de datos, TDE, cifrado por columna, frase de paso, Always Encrypted con la clave maestra fuera del motor, firma digital con cadena de CA, contraseñas PBKDF2, sesión persistida en la base con revocación global, y restauración verificada en otra instancia.
 
-**Resultado:** 32 pruebas automatizadas en verde (32/32 en local y 32/32 en un contenedor limpio con el mismo flujo del CI), las seis brechas de privilegios cerradas y dos de las seis limitaciones documentadas resueltas. El trabajo quedó en la rama `main`, con la documentación del repositorio actualizada.
+**Resultado:** 32 pruebas automatizadas en verde (32/32 en local y 32/32 en un contenedor limpio con el mismo flujo del CI), las seis brechas de privilegios cerradas y cinco de las seis limitaciones documentadas resueltas; la sexta —la corrida remota del CI— está bloqueada por la cuenta de GitHub y validada en local. El trabajo quedó en la rama `main`, por delante de `origin/main` y todavía sin publicar, con la documentación del repositorio actualizada.
 
 ## 1. Introducción
 
@@ -109,6 +109,10 @@ El valor del modelo está en lo que se niega, no solo en lo que se concede:
 | Sesión | SHA-256 del token en `dbo.SesionesApp`; caducidad y revocación en el `WHERE` | `17` |
 | Metadatos del auditor | `GRANT VIEW DEFINITION` y endpoint en su contexto | `18` |
 | Restauración | `RESTORE VERIFYONLY`, `DBCC CHECKDB` y verificación en contenedor limpio | `12`, `tools/verificar-restauracion-otra-instancia.sh` |
+| Altas con el permiso en el motor | `GRANT INSERT` a `rol_cajero` en `Clientes` y a `rol_supervisor` en `Empleados`; el `INSERT` corre tras `EXECUTE AS USER` | `19_altas.sql` |
+| Catálogos de la consola | Tipos, tablas de negocio, columnas enmascarables, permisos, acciones, formularios de alta y el XML de ejemplo viven en tablas; la API los lee en cada uso | `20_catalogos.sql`, `/api/catalogos`, `/api/altas` |
+
+Los dos últimos scripts completan la consola sin mover decisiones al código. `19_altas.sql` concede `INSERT` a `rol_cajero` sobre `Clientes` y a `rol_supervisor` sobre `Empleados`: el alta se ejecuta suplantando al principal, así que es el motor quien la autoriza (`POST /api/clientes` y `POST /api/empleados`). `20_catalogos.sql` crea `TiposTransaccion`, `TablasNegocio`, `ColumnasMascara`, `Permisos`, `Acciones`, `FuncionesMascara`, `XmlDsigEjemplo`, `AltasFormulario` y `AltasCampos`, de modo que `GET /api/catalogos` y `GET /api/altas` devuelven lo que la interfaz necesita sin ninguna lista fija en el HTML, en `app.js` ni en `Program.cs`. La nómina de la pantalla de acceso sale de `dbo.UsuariosApp`, que solo guarda hashes.
 
 ## 6. Resultados
 
@@ -135,6 +139,8 @@ Always Encrypted quedó con CMK `CN=CMK_BancoAndino` en `CurrentUser\My` (clave 
 | Sesión tras reiniciar el proceso | Sigue válida (vive en la tabla) |
 | Revocación global | Alcanza a otras sesiones y procesos |
 | Auditoría de un acceso denegado | `succeeded = 0`, visible como insignia «denegado» |
+
+El login responde con la cookie de sesión y ya no incluye el token en el cuerpo: solo devuelve usuario, nombre, rol, principal y los minutos de vigencia. El cliente queda con una única credencial, marcada `HttpOnly`, que no es accesible desde JavaScript; las pruebas verifican además que la clave `token` no aparece en la respuesta.
 
 ### 6.3 Rendimiento de la validación de sesión
 
@@ -183,12 +189,12 @@ Resultado: **32/32** en la instancia local. El mismo flujo en un contenedor limp
 | La CA de firma es local | No acredita identidad ante terceros | Emitir el certificado desde una CA reconocida |
 | La corrida remota del CI no llega a ejecutarse | El job no arranca en GitHub | Reactivar la cuenta; la lógica ya está validada en local (32/32 en la última corrida) |
 
-Dos limitaciones que este informe listaba al principio quedaron cerradas al preparar la entrega:
+De las seis limitaciones que este informe listaba al principio, cinco quedaron cerradas y la sexta es la corrida remota del CI. Al preparar la entrega se cerraron además dos objetos que seguían opacos:
 
 - **El lector de auditoría firmado** ya no es un objeto opaco: `15_auditoria_objetos.sql` añade `EXECUTE` sobre `dbo.usp_LeerAuditoria` a una especificación de base en `master` (`AuditSpec_LectorFirmado`), verificado en `sys.database_audit_specification_details` y con una ejecución real del lector registrada en el archivo de auditoría.
 - **Las mediciones de rendimiento** salieron de `.tmp/`: el arnés vive en `tools/mediciones/`, con rutas relativas correctas y verificado con `bash -n`.
 
-Sobre el CI remoto, la evidencia es concreta: todas las corridas registradas están en `failure` y ninguna llega a ejecutar un paso. La corrida #13 —la del último commit de esta entrega, `48b7f0e`— falló tres segundos después de encolarse, con el job **sin runner asignado** (`runner_id: 0`), sin pasos y sin log descargable (`BlobNotFound`). No es un fallo del workflow: el trabajo nunca empieza, porque la cuenta está bloqueada por facturación. Con la cuenta al día, el mismo archivo debería correr sin cambios, ya que su secuencia está replicada y verificada en local.
+Sobre el CI remoto, la evidencia es concreta: todas las corridas registradas están en `failure` y ninguna llega a ejecutar un paso. La corrida #13 —la última registrada en el repositorio remoto, sobre `48b7f0e`— falló tres segundos después de encolarse, con el job **sin runner asignado** (`runner_id: 0`), sin pasos y sin log descargable (`BlobNotFound`). No es un fallo del workflow: el trabajo nunca empieza, porque la cuenta está bloqueada por facturación. Con la cuenta al día, el mismo archivo debería correr sin cambios, ya que su secuencia está replicada y verificada en local. El árbol local avanzó después de ese commit, pero solo en documentación e imágenes: la secuencia del CI no cambió.
 
 Trabajo futuro natural: extender la matriz a la red y al sistema operativo (hoy fuera de alcance), añadir un segundo nodo de aplicación para ejercitar la sesión compartida, y sustituir el almacén de certificados por Key Vault para poder correr Always Encrypted en el CI.
 
