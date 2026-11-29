@@ -2,7 +2,7 @@
 
 Documento de cierre del proyecto de **Seguridad Informática**: una consola ASP.NET Core 9 contra **SQL Server 2022** donde los controles los aplica el motor, no el código. Cada consulta viaja como el usuario de base que corresponde (`EXECUTE AS USER`), así que lo que se ve en pantalla es el veredicto real de SQL Server: lo que concede, lo que enmascara y lo que niega.
 
-Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); al cierre, la rama queda por delante de `origin/main`, todavía sin publicar.
+Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); al cierre, la rama queda publicada y sincronizada con `origin/main`.
 
 ## 1. Punto de partida y objetivo
 
@@ -139,7 +139,7 @@ bash tools/verificar-restauracion-otra-instancia.sh
 
 ## 9. Estado del repositorio
 
-- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): seis de código y los de documentación (este archivo, el informe y sus altas en el README). Al cierre la rama quedó **por delante de `origin/main`**, sin publicar.
-- Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado. La rama no está sincronizada con `origin/main` hasta que se haga el push.
+- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): seis de código y los de documentación (este archivo, el informe y sus altas en el README). Al cierre la rama quedó **publicada y sincronizada con `origin/main`**.
+- Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado y la rama está sincronizada con `origin/main`.
 - La aplicación corre en `http://127.0.0.1:5080` con el preview abierto.
 - Documentación viva en el repo: `README.md` (puesta en marcha, mapa control → archivo, endpoints), este `DESARROLLO.md` (cierre, mediciones y decisiones), `INFORME.md` (entregable de la materia), `MATRIZ-DE-PROTECCION.md` (§16 cierre de brechas) y `COMPARACION-CIFRADO.md`.
