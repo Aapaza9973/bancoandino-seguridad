@@ -1,12 +1,15 @@
 using System.Data;
+using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Cryptography.Xml;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
+using System.Threading.RateLimiting;
 using System.Xml;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Data.SqlClient;
 
@@ -26,7 +29,52 @@ if (!builder.Environment.IsEnvironment("Testing"))
     });
 }
 
+// Limite de intentos de login por IP: complementa el bloqueo por cuenta
+// (5 fallos). Se ajusta con Seguridad:LoginIntentosPorMinuto; en Testing el
+// valor por defecto es alto para no interferir con el resto de las pruebas
+// (la prueba del 429 usa su propia fabrica con un limite chico).
+var intentosLogin = builder.Configuration.GetValue<int?>("Seguridad:LoginIntentosPorMinuto")
+    ?? (builder.Environment.IsEnvironment("Testing") ? 1000 : 20);
+
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    o.AddPolicy("login", ctx =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            ctx.Connection.RemoteIpAddress?.ToString() ?? "local",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, intentosLogin),
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+    o.OnRejected = async (c, ct) =>
+    {
+        c.HttpContext.Response.Headers.RetryAfter = "60";
+        await c.HttpContext.Response.WriteAsJsonAsync(
+            new { error = "Demasiados intentos de acceso. Espera un minuto y vuelve a probar." }, ct);
+    };
+});
+
 var app = builder.Build();
+
+// Cabezales de seguridad para todo el sitio, incluidos los archivos estaticos.
+// HSTS solo fuera de loopback: fijarlo en 127.0.0.1 romperia el preview HTTP.
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h["X-Content-Type-Options"] = "nosniff";
+    h["X-Frame-Options"] = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Content-Security-Policy"] =
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; " +
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; " +
+        "base-uri 'self'; form-action 'self'";
+    h["Cross-Origin-Opener-Policy"] = "same-origin";
+    if (ctx.Request.IsHttps && ctx.Connection.RemoteIpAddress is { } ip && !IPAddress.IsLoopback(ip))
+        h["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    await next();
+});
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
@@ -48,6 +96,8 @@ app.Use(async (ctx, next) =>
     }
     await next();
 });
+
+app.UseRateLimiter();
 
 Bd.ConnectionString = builder.Configuration.GetConnectionString("BancoAndino")
     ?? throw new InvalidOperationException(
@@ -400,7 +450,7 @@ app.MapPost("/api/login", async (LoginDto dto, HttpContext ctx) =>
         rol = sesion.Rol, principal = sesion.Principal,
         expira_minutos = (int)vidaSesion.TotalMinutes
     });
-});
+}).RequireRateLimiting("login");
 
 app.MapPost("/api/logout", async (HttpContext ctx) =>
 {
@@ -1067,6 +1117,147 @@ app.MapPost("/api/firma/restaurar", async (DocDto dto, HttpContext ctx) =>
     return Results.Ok(new { ok = true });
 });
 
+// ---------- RLS: aislamiento por sucursal ----------
+// La politica (21_rls.sql) filtra y bloquea en el motor: la aplicacion no
+// agrega ningun WHERE por sucursal. El endpoint muestra el veredicto real,
+// consultando como el principal de la sesion.
+app.MapGet("/api/rls", async (HttpContext ctx) =>
+{
+    var s = await SesionDeAsync(ctx);
+    if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
+
+    var politica = await ConsultaAsync(
+        @"SELECT p.name AS politica, p.is_enabled AS activa,
+                 OBJECT_SCHEMA_NAME(pr.target_object_id) + '.' + OBJECT_NAME(pr.target_object_id) AS tabla,
+                 pr.predicate_type_desc AS tipo,
+                 pr.predicate_definition AS funcion
+            FROM sys.security_policies p
+            JOIN sys.security_predicates pr ON pr.object_id = p.object_id
+           WHERE p.name = 'PoliticaSucursal'
+           ORDER BY pr.predicate_type_desc;");
+
+    var mapeo = await ConsultaAsync(
+        @"SELECT m.UsuarioBase, m.SucursalID, s.Nombre AS Sucursal
+            FROM dbo.SucursalUsuario m
+            LEFT JOIN dbo.Sucursales s ON s.SucursalID = m.SucursalID
+           ORDER BY m.UsuarioBase;");
+
+    var sucursales = await ConsultaAsync(
+        "SELECT SucursalID, Nombre FROM dbo.Sucursales ORDER BY SucursalID;");
+
+    var propia = mapeo.FirstOrDefault(f =>
+        string.Equals(Convert.ToString(f["UsuarioBase"]), s.Principal, StringComparison.OrdinalIgnoreCase));
+
+    try
+    {
+        var filas = await ConsultaComoAsync(s.Principal,
+            @"SELECT TOP 100 m.MovimientoID, m.SucursalID, su.Nombre AS Sucursal,
+                     m.ClienteID, m.Tipo, m.Monto,
+                     CONVERT(varchar(19), m.Fecha, 120) AS fecha, m.Detalle
+                FROM dbo.MovimientosSucursal m
+                JOIN dbo.Sucursales su ON su.SucursalID = m.SucursalID
+               ORDER BY m.MovimientoID DESC;");
+        var puede = await ConsultaComoAsync(s.Principal,
+            "SELECT HAS_PERMS_BY_NAME('dbo.MovimientosSucursal', 'OBJECT', 'INSERT') AS puede;");
+
+        return Results.Ok(new
+        {
+            principal = s.Principal,
+            rol = s.Rol,
+            politica,
+            mapeo,
+            sucursales,
+            sucursal_propia = propia?["Sucursal"],
+            filas,
+            puede_insertar = puede.Count > 0 && Convert.ToInt32(puede[0]["puede"]) == 1
+        });
+    }
+    catch (SqlException ex)
+    {
+        // dba_admin no tiene SELECT sobre las tablas de negocio: ve la politica
+        // y el mapeo, pero no las filas.
+        return Results.Json(new
+        {
+            denegado = true,
+            principal = s.Principal,
+            rol = s.Rol,
+            politica,
+            mapeo,
+            sucursales,
+            error = ex.Message,
+            numero = ex.Number
+        }, statusCode: 403);
+    }
+});
+
+// Prueba del BLOCK: intenta un alta como el principal de la sesion y revierte
+// la transaccion. La fila nunca queda; el veredicto es del motor.
+app.MapPost("/api/rls/prueba", async (RlsPruebaDto dto, HttpContext ctx) =>
+{
+    var s = await SesionDeAsync(ctx);
+    if (s is null) return Results.Json(new { error = "No autenticado." }, statusCode: 401);
+    if (dto.SucursalId <= 0) return Results.BadRequest(new { error = "Sucursal no valida." });
+    if (dto.Monto <= 0) return Results.BadRequest(new { error = "El monto debe ser mayor que cero." });
+
+    await using var cn = new SqlConnection(Bd.ConnectionString);
+    await cn.OpenAsync();
+    await using var tx = (SqlTransaction)await cn.BeginTransactionAsync();
+
+    try
+    {
+        await using (var imp = new SqlCommand("EXECUTE AS USER = @u;", cn, tx))
+        {
+            imp.Parameters.Add("@u", SqlDbType.NVarChar, 128).Value = s.Principal;
+            await imp.ExecuteNonQueryAsync();
+        }
+
+        var id = 0;
+        try
+        {
+            await using var cmd = new SqlCommand(
+                @"INSERT INTO dbo.MovimientosSucursal (SucursalID, ClienteID, Tipo, Monto, Detalle)
+                  OUTPUT INSERTED.MovimientoID
+                  VALUES (@sucursal, 1, 'Prueba RLS', @monto, 'Alta de prueba desde la consola');",
+                cn, tx);
+            cmd.Parameters.Add("@sucursal", SqlDbType.Int).Value = dto.SucursalId;
+            cmd.Parameters.Add("@monto", SqlDbType.Decimal).Value = dto.Monto;
+            id = Convert.ToInt32(await cmd.ExecuteScalarAsync());
+        }
+        finally
+        {
+            try
+            {
+                await using var revert = new SqlCommand("REVERT;", cn, tx);
+                await revert.ExecuteNonQueryAsync();
+            }
+            catch { /* la conexion se descarta */ }
+        }
+
+        await tx.RollbackAsync();
+        return Results.Ok(new
+        {
+            permitido = true,
+            movimientoId = id,
+            revertido = true,
+            principal = s.Principal,
+            sucursalId = dto.SucursalId
+        });
+    }
+    catch (SqlException ex)
+    {
+        try { await tx.RollbackAsync(); } catch { /* ya estaba revertida */ }
+        return Results.Json(new
+        {
+            permitido = false,
+            revertido = true,
+            principal = s.Principal,
+            sucursalId = dto.SucursalId,
+            error = ex.Message,
+            numero = ex.Number
+        }, statusCode: 403);
+    }
+});
+
 // ---------- cifrado por columna (tarjeta y CVV) ----------
 app.MapGet("/api/columnas", async (HttpContext ctx) =>
 {
@@ -1579,6 +1770,7 @@ record TarjetaDto(int ClienteId, string? Numero, string? Cvv);
 record TarjetaIdDto(int TarjetaId);
 record ClienteAeDto(string? Ci, string? Nombre, decimal Saldo, string? Tarjeta);
 record ClienteDto(string? Nombre, string? Ci, string? Email, string? Telefono, string? Tarjeta, decimal Saldo);
+record RlsPruebaDto(int SucursalId, decimal Monto);
 record EmpleadoDto(string? Nombre, string? Ci, string? Cargo, decimal Salario, string? Email);
 
 record Sesion(string Usuario, string Nombre, string Rol, string Principal)

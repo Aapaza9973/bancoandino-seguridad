@@ -6,7 +6,7 @@
   <title>Banco Andino · Consola de seguridad</title>
   <link rel="icon" type="image/png" sizes="32x32" href="img/icono-32.png?v=1" />
   <link rel="apple-touch-icon" sizes="180x180" href="img/apple-touch-icon.png?v=1" />
-  <link rel="stylesheet" href="styles.css?v=25" />
+  <link rel="stylesheet" href="styles.css?v=26" />
 </head>
 <body>
   <!-- Acceso: formulario y nómina de prueba sobre una misma hoja -->
@@ -43,7 +43,7 @@
 
       <aside class="nomina">
         <h2>Usuarios de prueba</h2>
-        <p class="nota">Cada uno entra con un principal de base distinto. Las claves de demostración están en el README: la consola no las muestra.</p>
+        <p class="nota">Cada uno entra con un principal de base distinto. Las claves de demostración están abajo y son solo de laboratorio.</p>
 
         <table>
           <thead>
@@ -52,6 +52,18 @@
           <!-- Usuario y rol salen de la tabla de usuarios del motor, que solo guarda el hash. -->
           <tbody id="nomina-usuarios"></tbody>
         </table>
+
+        <details class="claves-demo" open>
+          <summary>Claves de demostración</summary>
+          <ul>
+            <li><span class="mono">ana</span><span class="mono">Cajero_Ana_2027#</span></li>
+            <li><span class="mono">luis</span><span class="mono">Super_Luis_2027#</span></li>
+            <li><span class="mono">maria</span><span class="mono">Riesgos_Maria_2027#</span></li>
+            <li><span class="mono">sofia</span><span class="mono">Auditoria_Sofia_2027#</span></li>
+            <li><span class="mono">admin</span><span class="mono">Dba_Admin_2027#</span></li>
+          </ul>
+          <p class="nota">Claves de laboratorio guardadas como PBKDF2 en <span class="mono">UsuariosApp</span>; en producción no se publican y se rotan.</p>
+        </details>
 
         <p class="nota pie">El cajero ve datos enmascarados · riesgos tiene UNMASK · auditor audita sin administrar · el DBA administra.</p>
       </aside>
@@ -80,6 +92,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

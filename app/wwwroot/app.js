@@ -83,6 +83,7 @@ function pintarNav() {
     ["resumen", "Resumen"],
     ["clientes", "Clientes"],
     ["transacciones", "Transacciones"],
+    ["rls", "Aislamiento RLS"],
     ["empleados", "Empleados"],
     ["firma", "Firma digital"],
     ["cifrado", "Cifrado (TDE)"],
@@ -124,6 +125,7 @@ function ir(vista) {
   if (vista === "cifrado") return vistaCifrado();
   if (vista === "columnas") return vistaColumnas();
   if (vista === "ae") return vistaAe();
+  if (vista === "rls") return vistaRls();
   if (vista === "inferencia") return vistaInferencia();
   if (vista === "sqli") return vistaSqli();
   return vistaTabla(vista);
@@ -1275,6 +1277,121 @@ async function vistaColumnas() {
     tbody.innerHTML = cuerpoDocs(nuevas) || `<tr><td colspan="7" class="nulo">Sin registros.</td></tr>`;
     $("#k-cuenta").textContent = `${nuevas.length} registros`;
     conectarDescifrar();
+  });
+}
+
+/* ---------------- RLS: aislamiento por sucursal ---------------- */
+async function vistaRls() {
+  let d;
+  try {
+    d = await api("/api/rls");
+  } catch (ex) {
+    const e = ex.data || {};
+    const pol = (e.politica || [])
+      .map((p) => `<div><span>${esc(p.tipo)}</span><span class="mono">${esc(p.funcion)}</span></div>`)
+      .join("");
+    $("#vista").innerHTML = `
+      <div class="denegado">
+        <h3>El motor no le concede leer la tabla</h3>
+        <p class="muted">Consultado como <span class="mono">${esc(e.principal || state.sesion.principal)}</span>. La política existe y está activa, pero este principal no recibe SELECT sobre las tablas de negocio: administra sin leer.</p>
+        <pre style="margin-top:10px">${esc(e.error || ex.message)}</pre>
+      </div>
+      <div class="card">
+        <h3>Politica de seguridad</h3>
+        <div class="kv">${pol || `<div><span>Estado</span><span class="mono">sin datos</span></div>`}</div>
+      </div>`;
+    return;
+  }
+
+  const filas = d.filas || [];
+  const cuerpo = filas
+    .map((f) => `<tr>
+        <td data-col="Movimiento" class="num">${esc(f.MovimientoID)}</td>
+        <td data-col="Sucursal">${esc(f.SucursalID)} · ${esc(f.Sucursal)}</td>
+        <td data-col="Cliente" class="num">${esc(f.ClienteID)}</td>
+        <td data-col="Tipo">${esc(f.Tipo)}</td>
+        <td data-col="Monto" class="num">${esc(f.Monto)}</td>
+        <td data-col="Fecha">${esc(f.fecha)}</td>
+      </tr>`)
+    .join("");
+
+  const sucursales = (d.sucursales || [])
+    .map((s) => `<option value="${esc(s.SucursalID)}" ${d.sucursal_propia === s.Nombre ? "selected" : ""}>${esc(s.SucursalID)} · ${esc(s.Nombre)}</option>`)
+    .join("");
+
+  $("#vista").innerHTML = `
+    <div class="card">
+      <div class="row" style="justify-content: space-between">
+        <div>
+          <h3>Aislamiento por sucursal (RLS)</h3>
+          <p class="muted">El motor aplica la política antes de devolver las filas: la consulta no lleva ningún filtro por sucursal.</p>
+        </div>
+        <span class="badge ok">POLICY ON</span>
+      </div>
+      <div class="kv" style="margin-top:12px">
+        <div><span>Consultando como</span><span class="mono">${esc(d.principal)}</span></div>
+        <div><span>Tu sucursal</span><span class="mono">${esc(d.sucursal_propia || "sin restricción")}</span></div>
+        <div><span>Predicados</span><span class="mono">${(d.politica || []).map((p) => esc(p.tipo)).join(" + ") || "—"}</span></div>
+        <div><span>Puede insertar</span><span class="mono">${d.puede_insertar ? "si" : "no"}</span></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between">
+        <div>
+          <h3>Movimientos que el motor te devuelve</h3>
+          <p class="muted">Misma tabla para todos: lo que cambia es el veredicto del predicado FILTER.</p>
+        </div>
+        <span class="badge" id="rls-cuenta">${filas.length} filas</span>
+      </div>
+      <div class="tabla-wrap" style="margin-top: 12px">
+        <table class="datos apilada">
+          <thead><tr><th>Movimiento</th><th>Sucursal</th><th>Cliente</th><th>Tipo</th><th>Monto</th><th>Fecha</th></tr></thead>
+          <tbody>${cuerpo || `<tr><td colspan="6" class="nulo">Sin filas para este principal.</td></tr>`}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Probar un INSERT</h3>
+      <p class="muted">El predicado BLOCK decide la sucursal destino. Elegí una distinta a la tuya para ver el rechazo. La prueba corre en una transacción que se revierte: no queda ninguna fila.</p>
+      <div class="fichas">
+        <div class="campo">
+          <label for="rls-sucursal">Sucursal destino</label>
+          <select id="rls-sucursal">${sucursales}</select>
+        </div>
+        <div class="campo">
+          <label for="rls-monto">Monto</label>
+          <input id="rls-monto" value="100.00" />
+        </div>
+        <div class="campo">
+          <button class="primary mini" id="rls-probar" ${d.puede_insertar ? "" : "disabled"}>Probar alta</button>
+        </div>
+      </div>
+      <p class="muted" style="margin-top:8px">${d.puede_insertar ? "El motor le concede INSERT a este principal; la sucursal la decide el BLOCK." : "Este principal no tiene INSERT: el motor lo rechaza antes de evaluar la sucursal."}</p>
+      <div id="rls-resultado"></div>
+    </div>`;
+
+  const probar = $("#rls-probar");
+  if (!probar) return;
+  probar.addEventListener("click", async () => {
+    const caja = $("#rls-resultado");
+    const sucursalId = Number($("#rls-sucursal").value);
+    const monto = Number($("#rls-monto").value);
+    try {
+      const r = await api("/api/rls/prueba", { method: "POST", body: JSON.stringify({ sucursalId, monto }) });
+      caja.innerHTML = `<div class="card">
+        <span class="badge ok">PERMITIDO</span>
+        <p class="muted" style="margin-top:8px">El motor aceptó el alta #${esc(r.movimientoId)} en la sucursal ${esc(sucursalId)} para <span class="mono">${esc(r.principal)}</span>. La transacción se revirtió: no queda ninguna fila.</p>
+      </div>`;
+    } catch (ex) {
+      const e = ex.data || {};
+      caja.innerHTML = `<div class="denegado">
+        <h3>El motor rechazó el alta</h3>
+        <p class="muted">El predicado BLOCK impide escribir en una sucursal que no es la de <span class="mono">${esc(e.principal || state.sesion.principal)}</span>.</p>
+        <pre style="margin-top:10px">${esc(e.error || ex.message)}</pre>
+      </div>`;
+    }
   });
 }
 
