@@ -57,7 +57,7 @@ La aplicación se conecta como **`app_bancoandino`**, sin roles fijos: `IMPERSON
 | Certificado XMLDSig efímero | **Cerrada (CA local)** | `pki/crear-pki.ps1` emite desde una CA raíz; la app valida con `X509Chain` + `CustomRootTrust` y cae a efímero solo si falta la CA | `valida=True`, `cadena_valida=True`, emisor `CN=BancoAndino Root CA` |
 | Restauración solo en la misma instancia | **Cerrada** | `tools/verificar-restauracion-otra-instancia.sh`: contenedor limpio con su propia SMK, certificado TDE viajando como `CERTENCODED`/`CERTPRIVATEKEY` | `ENCRYPTED · AES 256`, `DBCC CHECKDB`, conteos, firmas y `varbinary` en `ClientesAE` |
 | Auditor sin metadatos (B5) | **Cerrada** | `GRANT VIEW DEFINITION TO rol_auditor` y `/api/metadatos` en el contexto del auditor | `VIEW DEFINITION=True`, `CONTROL=False`, 8 máscaras, cajero 403 |
-| CI sin corridas | **Validado en local** | El workflow replica la secuencia completa con `app_bancoandino` y `AuditDir` de Linux | `tools/verificar-ci-local.sh`: contenedor limpio; la última corrida es anterior a RLS y no incluye las 40 pruebas |
+| CI sin corridas | **Validado en local** | El workflow replica la secuencia completa con `app_bancoandino` y `AuditDir` de Linux | `tools/verificar-ci-local.sh`: contenedor limpio con los 21 scripts, **40/40** (30/11/2026) |
 
 También se cerraron B1–B6 (DBA sin `db_owner`, conexión sin `sysadmin`, controles en el motor, sin *fallback* de descifrado, metadatos para el auditor, `CHECK_POLICY = ON` con PBKDF2) y se corrigió un defecto encontrado en revisión: `usp_SesionRevocarTodas` contaba como revocadas las sesiones ya vencidas (con 11 filas y 2 vencidas informaba 11; ahora informa 9).
 
@@ -102,7 +102,7 @@ La tercera fila es la que decide: el `DELETE` por `Creada` **necesita** su índi
 | Comprobación | Resultado |
 | --- | --- |
 | `dotnet test` sobre SQL Server real | **40/40** |
-| `tools/verificar-ci-local.sh` en contenedor limpio | última corrida anterior a RLS; falta repetirla con las 40 |
+| `tools/verificar-ci-local.sh` en contenedor limpio | **40/40** (30/11/2026), ya con `21_rls.sql` en la secuencia |
 | RLS por sucursal | cajero 3 filas de La Paz y supervisor 3 de Santa Cruz; riesgos ve las tres; alta ajena `403` por `BLOCK`; DBA `403` sin filas |
 | Cabezales y límite de login | CSP, `nosniff`, `X-Frame-Options` y `Referrer-Policy`; intento 21 por IP `429` con `Retry-After` |
 | Login real tras el último cambio | `ana` 200, `/api/sesion` 200, el barrido borró 2 filas vencidas |

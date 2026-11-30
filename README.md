@@ -187,7 +187,7 @@ Como GitHub Actions no puede correr en esta cuenta, el mismo flujo está replica
 bash tools/verificar-ci-local.sh
 ```
 
-Levanta un contenedor limpio, aplica la secuencia completa y corre las 40 pruebas. La última corrida en contenedor es anterior a RLS; la suite actual (40) se validó en local contra SQL Server, no todavía en el contenedor. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Levanta un contenedor limpio, aplica la secuencia completa —incluido `21_rls.sql`— y corre las 40 pruebas. Corrida del 30/11/2026: **40/40**. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
 
 > Estado remoto: el job sigue sin ejecutarse porque la cuenta de GitHub está bloqueada por facturación (`github.com/settings/billing`). La lógica del workflow está validada en local, no en los servidores de GitHub; el contenedor no se repitió desde RLS.
 
