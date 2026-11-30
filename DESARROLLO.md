@@ -2,7 +2,7 @@
 
 Documento de cierre del proyecto de **Seguridad Informática**: una consola ASP.NET Core 9 contra **SQL Server 2022** donde los controles los aplica el motor, no el código. Cada consulta viaja como el usuario de base que corresponde (`EXECUTE AS USER`), así que lo que se ve en pantalla es el veredicto real de SQL Server: lo que concede, lo que enmascara y lo que niega.
 
-Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); los últimos commits (RLS, documentación y este cierre) están commiteados en local, pendientes de push.
+Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); los últimos commits (RLS, documentación y este cierre) están publicados en `origin/main`.
 
 ## 1. Punto de partida y objetivo
 
@@ -145,7 +145,7 @@ bash tools/verificar-restauracion-otra-instancia.sh
 
 ## 9. Estado del repositorio
 
-- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): siete de código y los de documentación (este archivo, el informe y sus altas en el README). Los tres últimos commits —`571b324` (RLS y endurecimiento HTTP), `68f529f` (documentación y PDF) y este cierre— están en local, **sin push**: la rama está por delante de `origin/main`.
+- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): siete de código y los de documentación (este archivo, el informe y sus altas en el README). Los tres últimos commits —`571b324` (RLS y endurecimiento HTTP), `68f529f` (documentación y PDF) y este cierre— están **publicados**: la rama está sincronizada con `origin/main`.
 - Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado en local.
 - La aplicación corre en `http://127.0.0.1:5080` con el preview abierto.
 - Documentación viva en el repo: `README.md` (puesta en marcha, mapa control → archivo, endpoints), este `DESARROLLO.md` (cierre, mediciones y decisiones), `INFORME.md` (entregable de la materia), `MATRIZ-DE-PROTECCION.md` (§16 cierre de brechas) y `COMPARACION-CIFRADO.md`.

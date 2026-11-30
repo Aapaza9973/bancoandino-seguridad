@@ -8,7 +8,7 @@ El proyecto construye una consola de seguridad sobre una base bancaria ficticia 
 
 Sobre una única base se demuestran y verifican: matriz de protección con ACL y capacidades, mínimo privilegio efectivo (la aplicación no es `sysadmin` ni `db_owner`), permisos por columna, enmascaramiento dinámico y su inferencia por `WHERE`, inyección SQL comparada, auditoría a archivo con accesos denegados y escrituras de datos, TDE, cifrado por columna, frase de paso, Always Encrypted con la clave maestra fuera del motor, firma digital con cadena de CA, contraseñas PBKDF2, sesión persistida en la base con revocación global, y restauración verificada en otra instancia.
 
-**Resultado:** 40 pruebas automatizadas en verde (40/40 en local y en contenedor limpio el 30/11/2026), las seis brechas de privilegios cerradas y cinco de las seis limitaciones documentadas resueltas; la sexta —la corrida remota del CI— está bloqueada por la cuenta de GitHub y validada en local. El trabajo quedó en la rama `main`, con los commits de RLS, documentación y cierre en local, sin push, por delante de `origin/main`, y la documentación del repositorio actualizada.
+**Resultado:** 40 pruebas automatizadas en verde (40/40 en local y en contenedor limpio el 30/11/2026), las seis brechas de privilegios cerradas y cinco de las seis limitaciones documentadas resueltas; la sexta —la corrida remota del CI— está bloqueada por la cuenta de GitHub y validada en local. El trabajo quedó en la rama `main`, con los commits de RLS, documentación y cierre publicados en `origin/main`, y la documentación del repositorio actualizada.
 
 ## 1. Introducción
 
