@@ -166,7 +166,7 @@ El arnés que produce estas cifras está versionado en `tools/mediciones/` (`med
 
 41 pruebas contra la aplicación en memoria (`TestServer`) y el SQL Server real, en cinco archivos: `ApiTests.cs` (25), `LimitacionesTests.cs` (5), `AltasTests.cs` (2), `RlsTests.cs` (7) y `SeguridadTests.cs` (2). Cubren login PBKDF2 y bloqueo, cookie `HttpOnly`, 401 sin token, permisos por columna, DDM real vs. enmascarado, descifrado permitido y denegado, TDE, firmas, XMLDSig con CA, inferencia, SQLi, auditoría con denegados y escrituras, metadatos del auditor, sesión entre procesos, revocación global, Always Encrypted, RLS por sucursal (filtro por rol, `BLOCK` y reversión de la prueba), cabezales de seguridad y `429` del login.
 
-Resultado: **41/41** en la instancia local y **41/41** en contenedor limpio (`tools/verificar-ci-local.sh`, 30/11/2026), ya con `21_rls.sql` en la secuencia. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Resultado: **41/41** en la instancia local y **41/41** en contenedor limpio (`tools/verificar-ci-local.sh`, 30/11/2026), ya con `21_rls.sql` en la secuencia y aplicada dos veces para comprobar idempotencia. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
 
 ### 6.5 Aislamiento por sucursal (RLS)
 

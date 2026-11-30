@@ -11,6 +11,9 @@ USE BancoAndino;
 GO
 
 /* ---------- 1. Tablas ---------- */
+/* TarjetasCifradas (06) referencia Clientes: se elimina primero para que
+   este script se pueda reejecutar sin que el motor rechace el DROP. */
+IF OBJECT_ID('dbo.TarjetasCifradas') IS NOT NULL DROP TABLE dbo.TarjetasCifradas;
 IF OBJECT_ID('dbo.Transacciones') IS NOT NULL DROP TABLE dbo.Transacciones;
 IF OBJECT_ID('dbo.Empleados')     IS NOT NULL DROP TABLE dbo.Empleados;
 IF OBJECT_ID('dbo.Clientes')      IS NOT NULL DROP TABLE dbo.Clientes;
@@ -85,47 +88,47 @@ ALTER TABLE dbo.Empleados ALTER COLUMN EmailCorporativo
 GO
 
 /* ---------- 3. Logins, usuarios y roles ---------- */
-IF SUSER_ID('cajero_ana')      IS NOT NULL DROP LOGIN cajero_ana;
-IF SUSER_ID('supervisor_luis') IS NOT NULL DROP LOGIN supervisor_luis;
-IF SUSER_ID('riesgos_maria')   IS NOT NULL DROP LOGIN riesgos_maria;
-IF SUSER_ID('auditor_sofia')   IS NOT NULL DROP LOGIN auditor_sofia;
-IF SUSER_ID('dba_admin')       IS NOT NULL DROP LOGIN dba_admin;
-IF SUSER_ID('app_bancoandino') IS NOT NULL DROP LOGIN app_bancoandino;
+-- Se crean solo si faltan: reejecutar el script no borra ni recrea
+-- cuentas, y por lo tanto no invalida las sesiones ni los permisos.
+-- CHECK_POLICY = ON exige claves que no contengan el nombre del login
+-- (el contenedor Linux aplica la politica siempre); CHECK_EXPIRATION = OFF
+-- evita que la demo caduque. app_bancoandino es la cuenta de la aplicacion.
+IF SUSER_ID('cajero_ana')      IS NULL CREATE LOGIN cajero_ana      WITH PASSWORD = 'Caj3ro.Andino#27',      CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF SUSER_ID('supervisor_luis') IS NULL CREATE LOGIN supervisor_luis WITH PASSWORD = 'Sup3rvisor.Andino#27',  CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF SUSER_ID('riesgos_maria')   IS NULL CREATE LOGIN riesgos_maria   WITH PASSWORD = 'Ri3sgos.Andino#27',    CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF SUSER_ID('auditor_sofia')   IS NULL CREATE LOGIN auditor_sofia   WITH PASSWORD = 'Aud1tor.Andino#27',    CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF SUSER_ID('dba_admin')       IS NULL CREATE LOGIN dba_admin       WITH PASSWORD = 'Adm1n.Andino#27',      CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF SUSER_ID('app_bancoandino') IS NULL CREATE LOGIN app_bancoandino WITH PASSWORD = 'Apl1cacion.Andino#27',  CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
 GO
 
--- CHECK_POLICY = ON: las claves cumplen la politica del servidor. Ojo:
--- la politica rechaza una clave que contenga el nombre del login, y eso
--- solo se aplica en un motor con la politica activa (el contenedor Linux
--- la aplica siempre). Por eso ninguna clave repite su login.
--- CHECK_EXPIRATION = OFF para que la demo no caduque a los 90 dias.
-CREATE LOGIN cajero_ana      WITH PASSWORD = 'Caj3ro.Andino#27',      CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
-CREATE LOGIN supervisor_luis WITH PASSWORD = 'Sup3rvisor.Andino#27',  CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
-CREATE LOGIN riesgos_maria   WITH PASSWORD = 'Ri3sgos.Andino#27',    CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
-CREATE LOGIN auditor_sofia   WITH PASSWORD = 'Aud1tor.Andino#27',    CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
-CREATE LOGIN dba_admin       WITH PASSWORD = 'Adm1n.Andino#27',      CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
-
--- Cuenta de conexion de la aplicacion: sin sysadmin ni db_owner.
-CREATE LOGIN app_bancoandino WITH PASSWORD = 'Apl1cacion.Andino#27',  CHECK_POLICY = ON, CHECK_EXPIRATION = OFF;
+IF DATABASE_PRINCIPAL_ID('cajero_ana')      IS NULL CREATE USER cajero_ana      FOR LOGIN cajero_ana;
+IF DATABASE_PRINCIPAL_ID('supervisor_luis') IS NULL CREATE USER supervisor_luis FOR LOGIN supervisor_luis;
+IF DATABASE_PRINCIPAL_ID('riesgos_maria')   IS NULL CREATE USER riesgos_maria   FOR LOGIN riesgos_maria;
+IF DATABASE_PRINCIPAL_ID('auditor_sofia')   IS NULL CREATE USER auditor_sofia   FOR LOGIN auditor_sofia;
+IF DATABASE_PRINCIPAL_ID('dba_admin')       IS NULL CREATE USER dba_admin       FOR LOGIN dba_admin;
+IF DATABASE_PRINCIPAL_ID('app_bancoandino') IS NULL CREATE USER app_bancoandino FOR LOGIN app_bancoandino;
 GO
 
-CREATE USER cajero_ana      FOR LOGIN cajero_ana;
-CREATE USER supervisor_luis FOR LOGIN supervisor_luis;
-CREATE USER riesgos_maria   FOR LOGIN riesgos_maria;
-CREATE USER auditor_sofia   FOR LOGIN auditor_sofia;
-CREATE USER dba_admin       FOR LOGIN dba_admin;
-CREATE USER app_bancoandino FOR LOGIN app_bancoandino;
+-- Remapeo idempotente: si el login se recreo o el usuario quedo huerfano,
+-- vuelve a quedar enlazado sin borrar la cuenta ni sus permisos.
+ALTER USER cajero_ana      WITH LOGIN = cajero_ana;
+ALTER USER supervisor_luis WITH LOGIN = supervisor_luis;
+ALTER USER riesgos_maria   WITH LOGIN = riesgos_maria;
+ALTER USER auditor_sofia   WITH LOGIN = auditor_sofia;
+ALTER USER dba_admin       WITH LOGIN = dba_admin;
+ALTER USER app_bancoandino WITH LOGIN = app_bancoandino;
 GO
 
-CREATE ROLE rol_cajero;
-CREATE ROLE rol_supervisor;
-CREATE ROLE rol_riesgos;
-CREATE ROLE rol_auditor;
+IF DATABASE_PRINCIPAL_ID('rol_cajero')     IS NULL CREATE ROLE rol_cajero;
+IF DATABASE_PRINCIPAL_ID('rol_supervisor') IS NULL CREATE ROLE rol_supervisor;
+IF DATABASE_PRINCIPAL_ID('rol_riesgos')    IS NULL CREATE ROLE rol_riesgos;
+IF DATABASE_PRINCIPAL_ID('rol_auditor')    IS NULL CREATE ROLE rol_auditor;
 GO
 
-ALTER ROLE rol_cajero     ADD MEMBER cajero_ana;
-ALTER ROLE rol_supervisor ADD MEMBER supervisor_luis;
-ALTER ROLE rol_riesgos    ADD MEMBER riesgos_maria;
-ALTER ROLE rol_auditor    ADD MEMBER auditor_sofia;
+IF IS_ROLEMEMBER('rol_cajero', 'cajero_ana') = 0           ALTER ROLE rol_cajero     ADD MEMBER cajero_ana;
+IF IS_ROLEMEMBER('rol_supervisor', 'supervisor_luis') = 0  ALTER ROLE rol_supervisor ADD MEMBER supervisor_luis;
+IF IS_ROLEMEMBER('rol_riesgos', 'riesgos_maria') = 0       ALTER ROLE rol_riesgos    ADD MEMBER riesgos_maria;
+IF IS_ROLEMEMBER('rol_auditor', 'auditor_sofia') = 0       ALTER ROLE rol_auditor    ADD MEMBER auditor_sofia;
 GO
 
 -- El DBA ya no es db_owner: ve metadatos (C) pero no lee datos por si mismo.

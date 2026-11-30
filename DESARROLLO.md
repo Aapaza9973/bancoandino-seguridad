@@ -102,7 +102,7 @@ La tercera fila es la que decide: el `DELETE` por `Creada` **necesita** su índi
 | Comprobación | Resultado |
 | --- | --- |
 | `dotnet test` sobre SQL Server real | **41/41** |
-| `tools/verificar-ci-local.sh` en contenedor limpio | **41/41** (30/11/2026), ya con `21_rls.sql` en la secuencia |
+| `tools/verificar-ci-local.sh` en contenedor limpio | **41/41** (30/11/2026), con `21_rls.sql` y la secuencia aplicada dos veces |
 | RLS por sucursal | cajero 3 filas de La Paz y supervisor 3 de Santa Cruz; riesgos ve las tres; alta ajena `403` por `BLOCK`; DBA `403` sin filas |
 | Cabezales y límite de login | CSP, `nosniff`, `X-Frame-Options` y `Referrer-Policy`; intento 21 por IP `429` con `Retry-After` |
 | Login real tras el último cambio | `ana` 200, `/api/sesion` 200, el barrido borró 2 filas vencidas |

@@ -26,5 +26,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.dm_database_encryption_keys WHERE database_id =
         ENCRYPTION BY SERVER CERTIFICATE CertBancoAndino;
 GO
 
-ALTER DATABASE BancoAndino SET ENCRYPTION ON;
+-- Reejecutable: solo enciende TDE si aun no esta activo (3 = encrypted).
+IF (SELECT encryption_state FROM sys.dm_database_encryption_keys WHERE database_id = DB_ID()) <> 3
+    ALTER DATABASE BancoAndino SET ENCRYPTION ON;
 GO
