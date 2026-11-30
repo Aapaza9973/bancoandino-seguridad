@@ -2,7 +2,7 @@
 
 Documento de cierre del proyecto de **Seguridad Informática**: una consola ASP.NET Core 9 contra **SQL Server 2022** donde los controles los aplica el motor, no el código. Cada consulta viaja como el usuario de base que corresponde (`EXECUTE AS USER`), así que lo que se ve en pantalla es el veredicto real de SQL Server: lo que concede, lo que enmascara y lo que niega.
 
-Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); al cierre, la rama queda publicada y sincronizada con `origin/main`.
+Repositorio: `github.com/Aapaza9973/bancoandino-seguridad` · rama `main`, con los commits del desarrollo por encima del punto de partida (`4d167a7`); los dos últimos (RLS y documentación) están commiteados en local, pendientes de push.
 
 ## 1. Punto de partida y objetivo
 
@@ -11,7 +11,7 @@ El proyecto arrancaba con la matriz de protección documentada y una aplicación
 1. **Cerrar las brechas declaradas** (B1–B6 de la matriz) y las seis limitaciones que el README admitía como deuda.
 2. **Dejar el resultado en el repositorio**, en commits lógicos que compilen por separado.
 
-Seis commits de código, cada uno compilado en un `git worktree` temporal antes de existir:
+Siete commits de código, cada uno compilado en un `git worktree` temporal antes de existir:
 
 | Commit | Qué cierra |
 | --- | --- |
@@ -21,10 +21,11 @@ Seis commits de código, cada uno compilado en un `git worktree` temporal antes 
 | `d685a1d` | Validación de sesión con una sola escritura y conteo que excluye vencidas |
 | `3876e49` | Integración continua con el modelo completo y el login de la aplicación |
 | `6d29444` | Índices filtrados del barrido del login, medidos y acotados a lo que se justifica |
+| `571b324` | RLS por sucursal: `PoliticaSucursal` (`FILTER` y `BLOCK`), mapeo `SucursalUsuario`, pantalla *Aislamiento RLS*, cabezales de seguridad y límite de login |
 
 ## 2. Arquitectura del modelo de seguridad
 
-Todo vive en `BancoAndino` y se construye con veinte scripts idempotentes en `app/sql`:
+Todo vive en `BancoAndino` y se construye con veintiún scripts idempotentes en `app/sql`:
 
 | Bloque | Scripts | Qué hace |
 | --- | --- | --- |
@@ -41,6 +42,9 @@ Todo vive en `BancoAndino` y se construye con veinte scripts idempotentes en `ap
 | Metadatos | `18` | `VIEW DEFINITION` para `rol_auditor` y verificación en su contexto |
 | Altas | `19` | `GRANT INSERT` a `rol_cajero` en `Clientes` y a `rol_supervisor` en `Empleados`; el alta corre suplantando al principal |
 | Catálogos | `20` | Tipos, tablas de negocio, columnas enmascarables, permisos, acciones, formularios y XML de ejemplo como datos; la API los lee en cada uso |
+| RLS por sucursal | `21` | `Sucursales`, `SucursalUsuario` y `MovimientosSucursal`; `PoliticaSucursal` con `FILTER` al leer y `BLOCK AFTER INSERT` al escribir, más permisos por rol |
+
+`21_rls.sql` agrega el aislamiento por filas: `cajero_ana` queda mapeado a La Paz y `supervisor_luis` a Santa Cruz, mientras `riesgos_maria` y `auditor_sofia` no tienen fila en `SucursalUsuario` y ven las tres sucursales. El `FILTER` recorta la lectura y el `BLOCK` rechaza el alta en una sucursal ajena; `dba_admin` no recibe `SELECT`, así que ve la política pero no las filas. La aplicación no agrega ningún `WHERE` por sucursal: consulta tras `EXECUTE AS USER` y el motor decide. La consola lo expone en *Aislamiento RLS* y la prueba de alta corre en una transacción que se revierte.
 
 La aplicación se conecta como **`app_bancoandino`**, sin roles fijos: `IMPERSONATE` sobre los cinco usuarios de demostración, `EXECUTE` acotado y `CONTROL` solo sobre el certificado TDE. `dba_admin` tampoco es `db_owner`: administra a través de procedimientos y no puede leer las tablas de negocio.
 
@@ -53,7 +57,7 @@ La aplicación se conecta como **`app_bancoandino`**, sin roles fijos: `IMPERSON
 | Certificado XMLDSig efímero | **Cerrada (CA local)** | `pki/crear-pki.ps1` emite desde una CA raíz; la app valida con `X509Chain` + `CustomRootTrust` y cae a efímero solo si falta la CA | `valida=True`, `cadena_valida=True`, emisor `CN=BancoAndino Root CA` |
 | Restauración solo en la misma instancia | **Cerrada** | `tools/verificar-restauracion-otra-instancia.sh`: contenedor limpio con su propia SMK, certificado TDE viajando como `CERTENCODED`/`CERTPRIVATEKEY` | `ENCRYPTED · AES 256`, `DBCC CHECKDB`, conteos, firmas y `varbinary` en `ClientesAE` |
 | Auditor sin metadatos (B5) | **Cerrada** | `GRANT VIEW DEFINITION TO rol_auditor` y `/api/metadatos` en el contexto del auditor | `VIEW DEFINITION=True`, `CONTROL=False`, 8 máscaras, cajero 403 |
-| CI sin corridas | **Validado en local** | El workflow replica la secuencia completa con `app_bancoandino` y `AuditDir` de Linux | `tools/verificar-ci-local.sh`: contenedor limpio, **32/32** en la última corrida (29/11/2026) |
+| CI sin corridas | **Validado en local** | El workflow replica la secuencia completa con `app_bancoandino` y `AuditDir` de Linux | `tools/verificar-ci-local.sh`: contenedor limpio; la última corrida es anterior a RLS y no incluye las 40 pruebas |
 
 También se cerraron B1–B6 (DBA sin `db_owner`, conexión sin `sysadmin`, controles en el motor, sin *fallback* de descifrado, metadatos para el auditor, `CHECK_POLICY = ON` con PBKDF2) y se corrigió un defecto encontrado en revisión: `usp_SesionRevocarTodas` contaba como revocadas las sesiones ya vencidas (con 11 filas y 2 vencidas informaba 11; ahora informa 9).
 
@@ -97,8 +101,10 @@ La tercera fila es la que decide: el `DELETE` por `Creada` **necesita** su índi
 
 | Comprobación | Resultado |
 | --- | --- |
-| `dotnet test` sobre SQL Server real | **32/32** |
-| `tools/verificar-ci-local.sh` en contenedor limpio | **32/32** en la última corrida (29/11/2026) |
+| `dotnet test` sobre SQL Server real | **40/40** |
+| `tools/verificar-ci-local.sh` en contenedor limpio | última corrida anterior a RLS; falta repetirla con las 40 |
+| RLS por sucursal | cajero 3 filas de La Paz y supervisor 3 de Santa Cruz; riesgos ve las tres; alta ajena `403` por `BLOCK`; DBA `403` sin filas |
+| Cabezales y límite de login | CSP, `nosniff`, `X-Frame-Options` y `Referrer-Policy`; intento 21 por IP `429` con `Retry-After` |
 | Login real tras el último cambio | `ana` 200, `/api/sesion` 200, el barrido borró 2 filas vencidas |
 | Always Encrypted | CEK RSA-OAEP de 627 bytes, `varbinary(65)`, búsqueda por `CI` → 1 fila, `dba` 403 |
 | Metadatos del auditor | `VIEW DEFINITION=True`, `CONTROL=False`, 8 máscaras |
@@ -121,7 +127,7 @@ Las mediciones de rendimiento se reproducen con los scripts de `tools/mediciones
 # 1) Base y modelo (como sysadmin, en orden)
 sqlcmd -S localhost -i app/sql/01_esquema.sql
 sqlcmd -S localhost -i app/sql/02_auditoria.sql -v AuditDir='C:\AuditLogs\BancoAndino\'
-# … 03 a 20
+# … 03 a 21 (el 21 aplica RLS por sucursal)
 
 # 2) Claves del cliente
 powershell -NoProfile -ExecutionPolicy Bypass -File pki/crear-pki.ps1
@@ -139,7 +145,7 @@ bash tools/verificar-restauracion-otra-instancia.sh
 
 ## 9. Estado del repositorio
 
-- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): seis de código y los de documentación (este archivo, el informe y sus altas en el README). Al cierre la rama quedó **publicada y sincronizada con `origin/main`**.
-- Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado y la rama está sincronizada con `origin/main`.
+- `main` con los **commits del desarrollo** por encima del punto de partida (`4d167a7`): siete de código y los de documentación (este archivo, el informe y sus altas en el README). Los dos últimos commits —`571b324` (RLS y endurecimiento HTTP) y `68f529f` (documentación y PDF)— están en local, **sin push**: la rama está dos commits por delante de `origin/main`.
+- Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado en local.
 - La aplicación corre en `http://127.0.0.1:5080` con el preview abierto.
 - Documentación viva en el repo: `README.md` (puesta en marcha, mapa control → archivo, endpoints), este `DESARROLLO.md` (cierre, mediciones y decisiones), `INFORME.md` (entregable de la materia), `MATRIZ-DE-PROTECCION.md` (§16 cierre de brechas) y `COMPARACION-CIFRADO.md`.
