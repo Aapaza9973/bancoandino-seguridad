@@ -71,6 +71,20 @@ public class RlsTests : IClassFixture<Fabrica>
     }
 
     [Fact]
+    public async Task Auditor_ve_las_tres_sucursales_y_no_puede_insertar()
+    {
+        var sofia = await ClienteConAsync("sofia", "Auditoria_Sofia_2027#");
+        var r = await sofia.GetAsync("/api/rls");
+
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var cuerpo = await JsonAsync(r);
+
+        // Sin fila en SucursalUsuario el predicado no restringe: ve las tres.
+        Assert.Equal(new[] { 1, 2, 3 }, Sucursales(cuerpo));
+        Assert.False(cuerpo.GetProperty("puede_insertar").GetBoolean());
+    }
+
+    [Fact]
     public async Task Cajero_no_puede_insertar_en_otra_sucursal()
     {
         var ana = await ClienteConAsync("ana", "Cajero_Ana_2027#");

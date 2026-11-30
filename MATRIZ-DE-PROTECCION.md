@@ -382,7 +382,7 @@ Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA 
 | `tools/verificar-ci-local.sh` | Réplica local del workflow de CI sobre un contenedor limpio. |
 | `app/Program.cs` | `PA`, `IMPERSONATE`, PBKDF2, cookie `HttpOnly`, TLS, CSRF, XMLDSig con cadena de CA, cabezales de seguridad, límite del login y `/api/rls` con la prueba de `BLOCK`. |
 | `app/wwwroot/app.js` | Menú filtrado por rol, inferencia DDM, SQLi, auditoría con denegados, metadatos, Always Encrypted, XMLDSig y la pantalla *Aislamiento RLS*. |
-| `tests/BancoAndino.Tests/ApiTests.cs` (25) + `LimitacionesTests.cs` (5) + `AltasTests.cs` (2) + `RlsTests.cs` (6) + `SeguridadTests.cs` (2) | 40 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría, catálogos, RLS por sucursal, cabezales y `429` del login. |
+| `tests/BancoAndino.Tests/ApiTests.cs` (25) + `LimitacionesTests.cs` (5) + `AltasTests.cs` (2) + `RlsTests.cs` (7) + `SeguridadTests.cs` (2) | 41 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría, catálogos, RLS por sucursal, cabezales y `429` del login. |
 
 **Mantenimiento:** todo cambio de permiso, máscara o rol debe actualizar la sección 5 y la fila correspondiente de la sección 11 en el mismo commit. Si el cambio altera el diseño, se actualiza también la sección 6.
 
@@ -409,4 +409,4 @@ La matriz implementada (§5) es la que el motor concede hoy; §6 conserva la int
 | Sesiones en memoria del proceso | **Cerrada** | `dbo.SesionesApp` guarda el SHA-256 del token; caducidad deslizante/absoluta y revocación las aplica el motor. `La_sesion_sobrevive_a_otro_proceso_de_la_aplicacion`, `La_revocacion_global_alcanza_a_otras_sesiones_y_procesos`. |
 | Certificado XMLDSig efímero | **Cerrada (CA local)** | `pki/crear-pki.ps1` emite el certificado desde una CA raíz; la app valida con `X509Chain` y `CustomRootTrust`. `La_firma_xmldsig_se_valida_contra_la_raiz_de_la_CA`. |
 | Restauración solo en la misma instancia | **Cerrada** | `tools/verificar-restauracion-otra-instancia.sh`: contenedor limpio, SMK propia, certificado importado, `ENCRYPTED`, AES 256, `DBCC CHECKDB`, conteos y firmas. |
-| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre las 40 pruebas; la corrida del 30/11/2026 dio 40/40 con RLS incluido. La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |
+| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre las 41 pruebas; la corrida del 30/11/2026 dio 41/41 con RLS incluido. La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |

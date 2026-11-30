@@ -28,6 +28,9 @@ jobs:
         with:
           dotnet-version: '9.0.x'
 
+      - name: Verificar que el orden cubra todos los scripts
+        run: bash tools/verificar-orden-sql.sh
+
       - name: Levantar SQL Server 2022 en un contenedor
         run: |
           docker run -d --name sql \
@@ -55,26 +58,18 @@ jobs:
           docker exec -u root sql mkdir -p "$AUDIT_DIR"
           docker exec -u root sql chown mssql:mssql "$AUDIT_DIR"
 
-      - name: Crear la base con el modelo de seguridad
+      - name: Aplicar el modelo completo, TDE y la auditoría
         run: |
-          for archivo in 01_esquema.sql 03_usuarios_app.sql 05_firma_transacciones.sql 06_cifrado_columnas.sql 10_demo_sqli.sql 13_admin_procs.sql 17_sesiones.sql 18_metadatos.sql 19_altas.sql 20_catalogos.sql 21_rls.sql; do
+          # El orden vive en app/sql/orden.txt y lo comparte el verificador local.
+          while IFS= read -r archivo; do
+            case "$archivo" in
+              ''|'#'*) continue ;;
+            esac
             echo "== $archivo"
-            docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < "app/sql/$archivo"
-          done
-
-      - name: Activar la auditoría
-        run: |
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b -v AuditDir="$AUDIT_DIR" < app/sql/02_auditoria.sql
-
-      - name: Activar TDE, sembrar datos, lector de auditoría y auditoría consolidada
-        run: |
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < app/sql/ci/40_tde_ci.sql
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < app/sql/ci/50_seed_ci.sql
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < app/sql/14_auditoria_lector.sql
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < app/sql/15_auditoria_objetos.sql
+            docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b -v AuditDir="$AUDIT_DIR" < "app/sql/$archivo"
+          done < app/sql/orden.txt
           # Always Encrypted necesita el almacen de certificados de Windows:
           # en Linux el script avisa y omite la tabla, y las pruebas lo verifican.
-          docker exec -i sql "$SQLCMD" -S localhost -U sa -P "$SA_PASSWORD" -C -b < app/sql/16_always_encrypted.sql
 
       - name: Compilar y ejecutar las pruebas
         run: dotnet test tests/BancoAndino.Tests/BancoAndino.Tests.csproj --nologo --verbosity normal

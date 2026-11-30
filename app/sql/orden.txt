@@ -1,0 +1,22 @@
+# Orden de aplicación del modelo de BancoAndino.
+# Lo consumen tools/verificar-ci-local.sh y .github/workflows/ci-bancoandino.yml.
+# Una línea por archivo, relativa a app/sql; las líneas con # se ignoran.
+# 01 crea la base; 02 y el resto corren después; 14-16 cierran auditoría,
+# Always Encrypted y el lector firmado. 21 aplica RLS por sucursal.
+01_esquema.sql
+03_usuarios_app.sql
+05_firma_transacciones.sql
+06_cifrado_columnas.sql
+10_demo_sqli.sql
+13_admin_procs.sql
+17_sesiones.sql
+18_metadatos.sql
+19_altas.sql
+20_catalogos.sql
+21_rls.sql
+02_auditoria.sql
+ci/40_tde_ci.sql
+ci/50_seed_ci.sql
+14_auditoria_lector.sql
+15_auditoria_objetos.sql
+16_always_encrypted.sql
