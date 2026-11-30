@@ -149,3 +149,17 @@ bash tools/verificar-restauracion-otra-instancia.sh
 - Árbol de trabajo con solo `img/` sin versionar (los originales de las imágenes); el resto de los cambios está commiteado en local.
 - La aplicación corre en `http://127.0.0.1:5080` con el preview abierto.
 - Documentación viva en el repo: `README.md` (puesta en marcha, mapa control → archivo, endpoints), este `DESARROLLO.md` (cierre, mediciones y decisiones), `INFORME.md` (entregable de la materia), `MATRIZ-DE-PROTECCION.md` (§16 cierre de brechas) y `COMPARACION-CIFRADO.md`.
+
+## 10. Anexo — verificación manual de la matriz RLS (30/11/2026)
+
+Recorrido hecho en la consola (`http://127.0.0.1:5080`), entrando con cada usuario de demostración y abriendo *Aislamiento RLS*. Cada sesión consulta `/api/rls` como su principal de base; la prueba de alta usa `/api/rls/prueba` dentro de una transacción que se revierte.
+
+| Perfil | Principal | Sucursal mapeada | Filas | Sucursales visibles | Alta |
+| --- | --- | --- | --- | --- | --- |
+| `ana` | `cajero_ana` | La Paz | 3 | 1 (La Paz) | Permitida en La Paz (`200`, alta #16, revertida); rechazada en Santa Cruz (`403`, `BLOCK`) |
+| `luis` | `supervisor_luis` | Santa Cruz | 3 | 2 (Santa Cruz) | No tiene `INSERT`; la consola deshabilita la prueba |
+| `maria` | `riesgos_maria` | sin restricción | 9 | 1, 2 y 3 | No tiene `INSERT` |
+| `sofia` | `auditor_sofia` | sin restricción | 9 | 1, 2 y 3 | No tiene `INSERT` |
+| `admin` | `dba_admin` | — | 0 | — | `403` al leer: `SELECT` denegado sobre `Sucursales`; ve la política, no las filas |
+
+El caso permitido no dejó residuo: tras el alta en La Paz la vista siguió mostrando las mismas 3 filas. El caso rechazado devolvió el error de *block predicate* del motor. Con esto quedan cubiertos en la consola los cinco perfiles y las dos ramas del `BLOCK`; las mismas comprobaciones están automatizadas en `RlsTests.cs`.
