@@ -1,6 +1,6 @@
 # Informe del proyecto — Banco Andino
 
-**Materia:** Seguridad Informática · **Instancia:** SQL Server 2022 Developer, base `BancoAndino` · **Aplicación:** ASP.NET Core 9 · **Fecha:** 29 de noviembre de 2026 · **Repositorio:** `github.com/Aapaza9973/bancoandino-seguridad` (rama `main`)
+**Materia:** Seguridad Informática · **Instancia:** SQL Server 2022 Developer, base `BancoAndino` · **Aplicación:** ASP.NET Core 9 · **Fecha:** 30 de noviembre de 2026 · **Repositorio:** `github.com/Aapaza9973/bancoandino-seguridad` (rama `main`)
 
 ## Resumen ejecutivo
 
@@ -8,7 +8,7 @@ El proyecto construye una consola de seguridad sobre una base bancaria ficticia 
 
 Sobre una única base se demuestran y verifican: matriz de protección con ACL y capacidades, mínimo privilegio efectivo (la aplicación no es `sysadmin` ni `db_owner`), permisos por columna, enmascaramiento dinámico y su inferencia por `WHERE`, inyección SQL comparada, auditoría a archivo con accesos denegados y escrituras de datos, TDE, cifrado por columna, frase de paso, Always Encrypted con la clave maestra fuera del motor, firma digital con cadena de CA, contraseñas PBKDF2, sesión persistida en la base con revocación global, y restauración verificada en otra instancia.
 
-**Resultado:** 32 pruebas automatizadas en verde (32/32 en local y 32/32 en un contenedor limpio con el mismo flujo del CI), las seis brechas de privilegios cerradas y cinco de las seis limitaciones documentadas resueltas; la sexta —la corrida remota del CI— está bloqueada por la cuenta de GitHub y validada en local. El trabajo quedó en la rama `main`, publicada y sincronizada con `origin/main`, con la documentación del repositorio actualizada.
+**Resultado:** 40 pruebas automatizadas en verde (40/40 en local; la última corrida en contenedor limpio es anterior a RLS), las seis brechas de privilegios cerradas y cinco de las seis limitaciones documentadas resueltas; la sexta —la corrida remota del CI— está bloqueada por la cuenta de GitHub y validada en local. El trabajo quedó en la rama `main`, publicada y sincronizada con `origin/main`, con la documentación del repositorio actualizada.
 
 ## 1. Introducción
 
@@ -51,7 +51,7 @@ La solución tiene tres capas con una frontera de confianza explícita:
 | --- | --- | --- |
 | Cliente | `app/wwwroot` (HTML/CSS/JS) | Presenta el veredicto del motor; no decide permisos |
 | Aplicación | `app/Program.cs` | Autentica (PBKDF2), abre la conexión como `app_bancoandino`, suplanta al usuario, aplica TLS y CSRF, y expone la API |
-| Motor | 20 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones, firma y los catálogos de la consola |
+| Motor | 21 scripts en `app/sql` + `pki/` + `tools/AeSetup` | Aplica permisos, máscaras, cifrado, auditoría, sesiones, firma, los catálogos de la consola y el aislamiento por sucursal (RLS) |
 
 El proceso de la aplicación **no lee las tablas de negocio por su cuenta**: para cada consulta cambia de dominio con `EXECUTE AS USER` y deja que SQL Server conceda o niegue. Los chequeos de rol en el código quedan como defensa en profundidad, nunca como única barrera.
 
@@ -70,22 +70,22 @@ El proceso de la aplicación **no lee las tablas de negocio por su cuenta**: par
 
 ### 4.2 Matriz implementada (resumen)
 
-| Sujeto | Clientes | Transacciones | Empleados | Tarjetas | Auditoría | Claves | Metadatos |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Cajero | `L*, E` | `L` | `L*` sin `Salario` | `L`, descifra | — | — | — |
-| Supervisor | `L*` sin `NumeroTarjeta` | `L` | `L` sin `Salario`, `E` | `L`, descifra | — | — | — |
-| Riesgos | `L` | `L` | `L` | `L`, descifra | — | `C` | — |
-| Auditor | `L*` | `L` | `L*` | `L` | `L` (por procedimiento firmado) | — | `L` |
-| DBA | — | — | — | — | — | — | `L` |
-| Proceso | — | — | — | guarda | lee (firmado) | — | `L` |
+| Sujeto | Clientes | Transacciones | Empleados | Tarjetas | Movimientos (RLS) | Auditoría | Claves | Metadatos |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Cajero | `L*, E` | `L` | `L*` sin `Salario` | `L`, descifra | `L` (La Paz), `E` | — | — | — |
+| Supervisor | `L*` sin `NumeroTarjeta` | `L` | `L` sin `Salario`, `E` | `L`, descifra | `L` (Santa Cruz) | — | — | — |
+| Riesgos | `L` | `L` | `L` | `L`, descifra | `L` (todas) | — | `C` | — |
+| Auditor | `L*` | `L` | `L*` | `L` | `L` (todas) | `L` (por procedimiento firmado) | — | `L` |
+| DBA | — | — | — | — | — | — | — | `L` |
+| Proceso | — | — | — | guarda | — | lee (firmado) | — | `L` |
 
-`L*` es lectura enmascarada por DDM. **Ningún sujeto tiene `UPDATE` ni `DELETE` directo sobre las tablas de negocio**: el único `INSERT` directo es el alta (cajero en `Clientes` y supervisor en `Empleados`, `19_altas.sql`), que se ejecuta suplantando al principal; las altas de tarjeta y la firma pasan por procedimientos, y la auditoría solo la escribe el motor.
+`L*` es lectura enmascarada por DDM. **Ningún sujeto tiene `UPDATE` ni `DELETE` directo sobre las tablas de negocio**: los `INSERT` directos son el alta (cajero en `Clientes` y supervisor en `Empleados`, `19_altas.sql`) y el movimiento del cajero en `MovimientosSucursal`, que RLS limita a su sucursal (`21_rls.sql`); las altas de tarjeta y la firma pasan por procedimientos, y la auditoría solo la escribe el motor.
 
 ### 4.3 Denegaciones deliberadas
 
 El valor del modelo está en lo que se niega, no solo en lo que se concede:
 
-- El **DBA** no tiene `CONTROL` sobre los datos ni sobre la clave de tarjetas: administra permisos y máscaras a través de `usp_AdminPermiso`/`usp_AdminMascara` con `EXECUTE AS OWNER`.
+- El **DBA** no tiene `CONTROL` sobre los datos ni sobre la clave de tarjetas: administra permisos y máscaras a través de `usp_AdminPermiso`/`usp_AdminMascara` con `EXECUTE AS OWNER`. Tampoco recibe `SELECT` sobre `MovimientosSucursal`: ve la política de RLS, no las filas.
 - La **aplicación** no tiene `SELECT` sobre `Clientes`, `Transacciones` ni `Empleados`; solo `IMPERSONATE`.
 - El **supervisor** recibe error 230 al pedir la columna `NumeroTarjeta`.
 - El **auditor** ve metadatos y ACL (`VIEW DEFINITION`) pero no `CONTROL`, y no descifra.
@@ -111,8 +111,11 @@ El valor del modelo está en lo que se niega, no solo en lo que se concede:
 | Restauración | `RESTORE VERIFYONLY`, `DBCC CHECKDB` y verificación en contenedor limpio | `12`, `tools/verificar-restauracion-otra-instancia.sh` |
 | Altas con el permiso en el motor | `GRANT INSERT` a `rol_cajero` en `Clientes` y a `rol_supervisor` en `Empleados`; el `INSERT` corre tras `EXECUTE AS USER` | `19_altas.sql` |
 | Catálogos de la consola | Tipos, tablas de negocio, columnas enmascarables, permisos, acciones, formularios de alta y el XML de ejemplo viven en tablas; la API los lee en cada uso | `20_catalogos.sql`, `/api/catalogos`, `/api/altas` |
+| Aislamiento por sucursal (RLS) | `PoliticaSucursal` con `FILTER` y `BLOCK` sobre `MovimientosSucursal`; el mapeo usuario de base → sucursal vive en la base y el DBA no recibe `SELECT` | `21_rls.sql`, `/api/rls` |
 
-Los dos últimos scripts completan la consola sin mover decisiones al código. `19_altas.sql` concede `INSERT` a `rol_cajero` sobre `Clientes` y a `rol_supervisor` sobre `Empleados`: el alta se ejecuta suplantando al principal, así que es el motor quien la autoriza (`POST /api/clientes` y `POST /api/empleados`). `20_catalogos.sql` crea `TiposTransaccion`, `TablasNegocio`, `ColumnasMascara`, `Permisos`, `Acciones`, `FuncionesMascara`, `XmlDsigEjemplo`, `AltasFormulario` y `AltasCampos`, de modo que `GET /api/catalogos` y `GET /api/altas` devuelven lo que la interfaz necesita sin ninguna lista fija en el HTML, en `app.js` ni en `Program.cs`. La nómina de la pantalla de acceso sale de `dbo.UsuariosApp`, que solo guarda hashes.
+Los tres últimos scripts completan la consola sin mover decisiones al código. `19_altas.sql` concede `INSERT` a `rol_cajero` sobre `Clientes` y a `rol_supervisor` sobre `Empleados`: el alta se ejecuta suplantando al principal, así que es el motor quien la autoriza (`POST /api/clientes` y `POST /api/empleados`). `20_catalogos.sql` crea `TiposTransaccion`, `TablasNegocio`, `ColumnasMascara`, `Permisos`, `Acciones`, `FuncionesMascara`, `XmlDsigEjemplo`, `AltasFormulario` y `AltasCampos`, de modo que `GET /api/catalogos` y `GET /api/altas` devuelven lo que la interfaz necesita sin ninguna lista fija en el HTML, en `app.js` ni en `Program.cs`. La nómina de la pantalla de acceso sale de `dbo.UsuariosApp`, que solo guarda hashes.
+
+`21_rls.sql` agrega el aislamiento por sucursal: `Sucursales`, `SucursalUsuario` y `MovimientosSucursal`, con una security policy que aplica `FILTER` al leer y `BLOCK AFTER INSERT` al escribir. `cajero_ana` solo ve La Paz y no puede dar de alta en otra sucursal; `supervisor_luis` solo ve Santa Cruz; `riesgos_maria` y `auditor_sofia` no tienen mapeo y ven las tres; `dba_admin` no recibe `SELECT`, así que ve la política pero no las filas. La aplicación no agrega ningún `WHERE` por sucursal: consulta como el principal y el motor recorta el resultado.
 
 ## 6. Resultados
 
@@ -139,8 +142,13 @@ Always Encrypted quedó con CMK `CN=CMK_BancoAndino` en `CurrentUser\My` (clave 
 | Sesión tras reiniciar el proceso | Sigue válida (vive en la tabla) |
 | Revocación global | Alcanza a otras sesiones y procesos |
 | Auditoría de un acceso denegado | `succeeded = 0`, visible como insignia «denegado» |
+| Cajero dando de alta en otra sucursal | `BLOCK` del motor: `403` (la prueba se revierte) |
+| DBA pidiendo las filas de RLS | `403`; ve la política y el mapeo, no los datos |
+| 21.er intento de login por IP en un minuto | `429` con `Retry-After` |
 
 El login responde con la cookie de sesión y ya no incluye el token en el cuerpo: solo devuelve usuario, nombre, rol, principal y los minutos de vigencia. El cliente queda con una única credencial, marcada `HttpOnly`, que no es accesible desde JavaScript; las pruebas verifican además que la clave `token` no aparece en la respuesta.
+
+La capa HTTP suma cabezales en todas las respuestas, incluidos los estáticos: `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` y `Cross-Origin-Opener-Policy`. HSTS se emite solo fuera de loopback, para no fijar `127.0.0.1` y romper el preview local. Además del bloqueo por cuenta, `/api/login` limita a 20 intentos por IP y minuto (`Seguridad:LoginIntentosPorMinuto`) y responde `429` con `Retry-After`; el límite y el bloqueo por cuenta son complementarios.
 
 ### 6.3 Rendimiento de la validación de sesión
 
@@ -156,9 +164,23 @@ El arnés que produce estas cifras está versionado en `tools/mediciones/` (`med
 
 ### 6.4 Verificación automatizada
 
-32 pruebas contra la aplicación en memoria (`TestServer`) y el SQL Server real, en tres archivos: `ApiTests.cs` (25), `LimitacionesTests.cs` (5) y `AltasTests.cs` (2). Cubren login PBKDF2 y bloqueo, cookie `HttpOnly`, 401 sin token, permisos por columna, DDM real vs. enmascarado, descifrado permitido y denegado, TDE, firmas, XMLDSig con CA, inferencia, SQLi, auditoría con denegados y escrituras, metadatos del auditor, sesión entre procesos, revocación global y Always Encrypted.
+40 pruebas contra la aplicación en memoria (`TestServer`) y el SQL Server real, en cinco archivos: `ApiTests.cs` (25), `LimitacionesTests.cs` (5), `AltasTests.cs` (2), `RlsTests.cs` (6) y `SeguridadTests.cs` (2). Cubren login PBKDF2 y bloqueo, cookie `HttpOnly`, 401 sin token, permisos por columna, DDM real vs. enmascarado, descifrado permitido y denegado, TDE, firmas, XMLDSig con CA, inferencia, SQLi, auditoría con denegados y escrituras, metadatos del auditor, sesión entre procesos, revocación global, Always Encrypted, RLS por sucursal (filtro por rol, `BLOCK` y reversión de la prueba), cabezales de seguridad y `429` del login.
 
-Resultado: **32/32** en la instancia local. El mismo flujo en un contenedor limpio (`tools/verificar-ci-local.sh`) dio **32/32** en la corrida del 29/11/2026. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Resultado: **40/40** en la instancia local. La última corrida en un contenedor limpio (`tools/verificar-ci-local.sh`) es anterior a RLS y no incluye las pruebas nuevas, así que falta repetirla con las 40. Always Encrypted se omite en Linux por falta del almacén de certificados; la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+
+### 6.5 Aislamiento por sucursal (RLS)
+
+`PoliticaSucursal` (`21_rls.sql`) aplica dos predicados sobre `MovimientosSucursal`: `FILTER` recorta las filas al leer y `BLOCK AFTER INSERT` rechaza el alta en una sucursal ajena. La aplicación no agrega ningún `WHERE` por sucursal: consulta con `EXECUTE AS USER` y el motor devuelve solo lo permitido.
+
+| Principal | Filas que ve | Puede insertar |
+| --- | --- | --- |
+| `cajero_ana` | La Paz (1) | Solo en La Paz; en otra sucursal el `BLOCK` devuelve `403` |
+| `supervisor_luis` | Santa Cruz (2) | No tiene `INSERT` |
+| `riesgos_maria` | Las tres (sin mapeo) | No |
+| `auditor_sofia` | Las tres (sin mapeo) | No |
+| `dba_admin` | Ninguna: sin `SELECT` | No |
+
+La consola lo expone en la sección *Aislamiento RLS*, y la prueba de alta corre en una transacción que se revierte: el veredicto se muestra sin dejar filas.
 
 ## 7. Discusión
 
@@ -187,7 +209,7 @@ Resultado: **32/32** en la instancia local. El mismo flujo en un contenedor limp
 | Secretos de demostración en los scripts (DMK, respaldo del certificado, cuentas) | Aceptable en laboratorio | Almacén de secretos y rotación |
 | Always Encrypted depende del almacén de certificados de Windows | No corre en Linux ni en la nube | Cambiar el proveedor a Azure Key Vault; columnas, CEK y app no cambian |
 | La CA de firma es local | No acredita identidad ante terceros | Emitir el certificado desde una CA reconocida |
-| La corrida remota del CI no llega a ejecutarse | El job no arranca en GitHub | Reactivar la cuenta; la lógica ya está validada en local (32/32 en la última corrida) |
+| La corrida remota del CI no llega a ejecutarse | El job no arranca en GitHub | Reactivar la cuenta; la lógica está validada en local (40/40), y el contenedor no se repitió desde RLS |
 
 De las seis limitaciones que este informe listaba al principio, cinco quedaron cerradas y la sexta es la corrida remota del CI. Al preparar la entrega se cerraron además dos objetos que seguían opacos:
 
@@ -212,7 +234,7 @@ El resultado es un sistema donde la pregunta «¿puede este usuario ver este dat
 
 ### 10.1 Reproducción
 
-1. Ejecutar `app/sql/01` a `20` como `sysadmin` (con `-I` y `-v AuditDir='C:\AuditLogs\BancoAndino\'`).
+1. Ejecutar `app/sql/01` a `21` como `sysadmin` (con `-I` y `-v AuditDir='C:\AuditLogs\BancoAndino\'`).
 2. Generar las claves del cliente: `pki/crear-pki.ps1` y `pki/crear-cmk.ps1`; luego `dotnet run --project tools/AeSetup`.
 3. Guardar la cadena de conexión en user-secrets y arrancar `dotnet run --project app` (`http://127.0.0.1:5080`).
 4. Verificar: `dotnet test`, `tools/verificar-ci-local.sh`, `tools/verificar-restauracion-otra-instancia.sh`.
@@ -225,11 +247,11 @@ Cuentas de demostración: `ana`, `luis`, `maria`, `sofia`, `admin` (claves PBKDF
 | Archivo | Aporte |
 | --- | --- |
 | `app/Program.cs` | Endpoints, autenticación, sesión, TLS, CSRF, XMLDSig |
-| `app/sql/01`–`20` | Modelo de seguridad completo |
+| `app/sql/01`–`21` | Modelo de seguridad completo, incluido RLS |
 | `app/wwwroot/` | Consola: pantallas por rol |
 | `pki/` | CA raíz, certificado de firma y CMK |
 | `tools/` | `AeSetup`, verificaciones de restauración y CI, y el arnés de medición |
-| `tests/` | 32 pruebas xUnit |
+| `tests/` | 40 pruebas xUnit |
 | `README.md` | Puesta en marcha, mapa control → archivo y límites |
 | `DESARROLLO.md` | Historia del desarrollo, mediciones y decisiones |
 | `MATRIZ-DE-PROTECCION.md` | Sujetos × objetos, ACL y capacidades |

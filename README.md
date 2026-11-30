@@ -44,6 +44,7 @@ Ejecutar como `sysadmin` (SSMS, o `sqlcmd -S localhost -E -i archivo.sql`), **en
 | `app/sql/18_metadatos.sql` | `VIEW DEFINITION` para `rol_auditor` y verificación en su contexto (cierre de B5). |
 | `app/sql/19_altas.sql` | `INSERT` para `rol_cajero` en `Clientes` y para `rol_supervisor` en `Empleados` (con `SELECT` sin `Salario`): el alta de la consola la autoriza el motor. Idempotente. |
 | `app/sql/20_catalogos.sql` | Catálogos que antes estaban en el HTML y en el código: `TiposTransaccion`, `TablasNegocio` (tabla lógica → tabla real), `ColumnasMascara`, `Permisos`, `Acciones`, `FuncionesMascara`, `XmlDsigEjemplo` (la transacción que firma `/api/firma/xmldsig`) y los formularios de alta (`AltasFormulario` y `AltasCampos`). La aplicación los consulta al motor en cada uso (`/api/catalogos`, `/api/altas`, `/api/datos`, administración, firma XML), así que agregar una tabla o un permiso es un INSERT. La nómina de la pantalla de acceso sale de `dbo.UsuariosApp` (usuario, nombre y rol), que solo guarda el hash; ninguna tabla de catálogo tiene claves. El script borra la vieja `UsuariosDemo`, que las guardaba en claro. En Windows se carga con `sqlcmd -f 65001` para que los acentos viajen en UTF-8. |
+| `app/sql/21_rls.sql` | **Row-Level Security por sucursal**: `Sucursales`, `SucursalUsuario` (usuario de base → sucursal) y `MovimientosSucursal` con `PoliticaSucursal`. El predicado `FILTER` recorta lo que cada principal lee y el `BLOCK` rechaza el `INSERT` en una sucursal ajena. `cajero_ana` → La Paz, `supervisor_luis` → Santa Cruz; `riesgos` y `auditor` sin mapeo (ven todas); `dba_admin` sin `SELECT` (ve la política, no las filas). Idempotente. |
 
 ### 0.1 Claves del cliente: PKI de firma y Always Encrypted
 
@@ -100,7 +101,9 @@ La sesión usa la cookie **`ba_sesion`** (`HttpOnly`, `SameSite=Strict`, `Secure
 - el token se guarda **hasheado (SHA-256) en `dbo.SesionesApp`**, así que un reinicio del proceso o un segundo nodo no cierran la sesión;
 - caducidad deslizante de **30 minutos** y absoluta de **8 horas**, evaluadas por el motor en el `WHERE` de `usp_SesionValidar` (una sola escritura y sin barrido de tabla por request); las filas vencidas o revocadas se borran en el login (`usp_SesionCrear`) con un índice filtrado sobre `UltimoUso` (`WHERE Revocada = 0`), que convierte la limpieza en una búsqueda de rango y no en un recorrido de la tabla; la caducidad absoluta no lleva índice ni barrido propio porque una sesión vencida deja de renovarse y ese mismo barrido la alcanza dentro de los 30 minutos siguientes;
 - `POST /api/admin/revocar-sesiones` marca todas las sesiones como revocadas en la tabla (solo `dba`);
-- las mutaciones con `Origin` de otro host se rechazan con `403` (CSRF).
+- las mutaciones con `Origin` de otro host se rechazan con `403` (CSRF);
+- todas las respuestas llevan `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y `Referrer-Policy: no-referrer` (HSTS solo fuera de loopback, para no fijar `127.0.0.1`);
+- `/api/login` admite 20 intentos por IP y minuto (`Seguridad:LoginIntentosPorMinuto`) y responde `429` con `Retry-After`, además del bloqueo por cuenta.
 
 Interfaz en `app/wwwroot` (HTML/CSS/JS sin compilación). `api.http` trae peticiones de prueba.
 
@@ -120,6 +123,7 @@ Claves de la aplicación: `ana/Cajero_Ana_2027#`, `luis/Super_Luis_2027#`, `mari
 
 - **SQL injection:** entrar como `admin` → *SQL injection*. Con `' OR 1=1--`, la versión vulnerable devuelve los 5 clientes y la parametrizada 0. El mismo filtro, dos procedimientos.
 - **Inferencia DDM:** entrar como `ana` → *Inferencia DDM*. La tabla muestra `0.00`, pero “Probar umbral” responde si el saldo real supera un valor y “Recuperar saldo exacto” lo obtiene por búsqueda binaria (≈42 consultas).
+- **RLS por sucursal:** cualquier rol → *Aislamiento RLS*. `ana` ve solo los movimientos de La Paz y su alta en Santa Cruz la rechaza el predicado `BLOCK`; `luis` ve Santa Cruz; `maria` y `sofia` ven las tres sucursales; `admin` ve la política pero el motor le niega las filas.
 - **Auditoría:** tras un acceso denegado, `sofia` ve en *Auditoría* la columna `succeeded` como insignia **denegado**.
 - **Metadatos y ACL (B5):** `sofia` → *Metadatos y ACL*. Ve `VIEW DEFINITION = sí`, `CONTROL = no`, las 8 máscaras, la ACL completa por principal y el inventario de columnas con su tipo de cifrado. Es lectura: no puede cambiar nada.
 - **Always Encrypted:** `ana` o `maria` → *Always Encrypted*. La misma fila aparece como texto claro en el panel “con Always Encrypted” y como base64 en el panel “sin Always Encrypted”; el formulario guarda con parámetros ya cifrados y la búsqueda por `CI` funciona porque es determinista. Con `admin` la pantalla muestra las claves y la negación del motor.
@@ -134,7 +138,7 @@ Claves de la aplicación: `ana/Cajero_Ana_2027#`, `luis/Super_Luis_2027#`, `mari
 dotnet test tests/BancoAndino.Tests/BancoAndino.Tests.csproj
 ```
 
-**32 pruebas** contra la app en memoria (`TestServer`, entorno `Testing`) y el SQL Server real. Cubren login PBKDF2, bloqueo tras cinco fallos, cookie `HttpOnly`, caducidad/revocación, salud autenticada, mínimos privilegios, `DENY` por columna (error 230), DDM enmascarado vs. real, descifrado permitido/denegado, TDE, firmas, XMLDSig con cadena de CA, inferencia, SQLi, auditoría con `succeeded = 0`, metadatos del auditor, **sesión que sobrevive a otro proceso**, **revocación global** y **Always Encrypted** (alta, búsqueda determinista, binario sin cliente y `403` al auditor).
+**40 pruebas** contra la app en memoria (`TestServer`, entorno `Testing`) y el SQL Server real. Cubren login PBKDF2, bloqueo tras cinco fallos, cookie `HttpOnly`, caducidad/revocación, salud autenticada, mínimos privilegios, `DENY` por columna (error 230), DDM enmascarado vs. real, descifrado permitido/denegado, TDE, firmas, XMLDSig con cadena de CA, inferencia, SQLi, auditoría con `succeeded = 0`, metadatos del auditor, **sesión que sobrevive a otro proceso**, **revocación global** y **Always Encrypted** (alta, búsqueda determinista, binario sin cliente y `403` al auditor), **RLS por sucursal** (filtro por rol, `BLOCK` y reversión), cabezales de seguridad y `429` del login.
 
 Las pruebas comparten la base: su constructor limpia `IntentosFallidos`/`BloqueadoHasta` y la paralelización está desactivada para que una revocación global no interfiera con otra prueba. Detener la app antes de compilar en Windows (el `.exe` queda bloqueado).
 
@@ -183,9 +187,9 @@ Como GitHub Actions no puede correr en esta cuenta, el mismo flujo está replica
 bash tools/verificar-ci-local.sh
 ```
 
-Levanta un contenedor limpio, aplica la secuencia completa y corre las 32 pruebas. La última corrida registrada (29/11/2026) dio `Correctas! 32/32`, con 0 errores y 5 s de duración. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
+Levanta un contenedor limpio, aplica la secuencia completa y corre las 40 pruebas. La última corrida en contenedor es anterior a RLS; la suite actual (40) se validó en local contra SQL Server, no todavía en el contenedor. Always Encrypted se omite en Linux (no hay almacén de certificados de Windows) y la prueba correspondiente verifica que el endpoint informa `disponible: false` en lugar de romper.
 
-> Estado remoto: el job sigue sin ejecutarse porque la cuenta de GitHub está bloqueada por facturación (`github.com/settings/billing`). La lógica del workflow está validada en local (contenedor + 32/32 en la última corrida registrada), no en los servidores de GitHub.
+> Estado remoto: el job sigue sin ejecutarse porque la cuenta de GitHub está bloqueada por facturación (`github.com/settings/billing`). La lógica del workflow está validada en local, no en los servidores de GitHub; el contenedor no se repitió desde RLS.
 
 ## Mapa control → archivo
 
@@ -235,11 +239,11 @@ COMPARACION-CIFRADO.md    TDE vs. columna vs. frase de paso vs. Always Encrypted
 app/                      API mínima + frontend estático
   Program.cs              endpoints, login PBKDF2, sesión en base, TLS, suplantación, XMLDSig
   wwwroot/                index.html, styles.css, app.js
-  sql/                    01→20 modelo de seguridad y catálogos
+  sql/                    01→21 modelo de seguridad, catálogos y RLS
   sql/ci/                 variantes para el contenedor de integración continua
 pki/                      scripts de CA y CMK (las claves generadas no se versionan)
 tools/                    AeSetup, verificaciones de restauración y CI, y arnés de medición
-tests/                    xUnit contra la app en memoria (32)
+tests/                    xUnit contra la app en memoria (40)
 .github/workflows/        CI con SQL Server en contenedor
 api.http                  peticiones manuales
 ```
@@ -250,4 +254,4 @@ api.http                  peticiones manuales
 2. **El lector de auditoría firmado tiene `CONTROL SERVER`** (`CertAuditoriaLogin`). Es la única forma de que `fn_get_audit_file` funcione sin dárselo a la app, pero el procedimiento es un objeto de alto valor: su uso se audita desde `AuditSpec_LectorFirmado` (`15_auditoria_objetos.sql`) y su firma debe revisarse al cambiarlo.
 3. **Always Encrypted depende del almacén de certificados de Windows.** Para Linux o nube hay que cambiar el proveedor a Azure Key Vault; las columnas, la CEK y la app no cambian. Además protege del motor y del backup, no del proceso que abre la CMK.
 4. **La CA de firma es local.** El camino criptográfico (certificado emitido por una CA, cadena validada con `CustomRootTrust`) es el de producción; el certificado lo emite `pki/crear-pki.ps1`, no una CA pública. La app informa `origen` y `emisor` para que no se confunda con uno emitido por una CA externa.
-5. **La corrida remota del CI depende de la facturación de GitHub.** Todas las corridas registradas están en `failure`: el job no llega a arrancar (sin runner asignado, sin pasos y sin log), así que el bloqueo es de la cuenta, no del workflow. La lógica está replicada y validada en local con `tools/verificar-ci-local.sh` (32/32 sobre un contenedor limpio en la última corrida).
+5. **La corrida remota del CI depende de la facturación de GitHub.** Todas las corridas registradas están en `failure`: el job no llega a arrancar (sin runner asignado, sin pasos y sin log), así que el bloqueo es de la cuenta, no del workflow. La lógica está replicada y validada en local con `tools/verificar-ci-local.sh` (la última corrida en contenedor es anterior a RLS).

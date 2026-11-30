@@ -112,3 +112,15 @@ GET {{host}}/api/auditoria
 
 ### Panel de administración (dba): permisos y máscaras
 GET {{host}}/api/admin/estado
+
+### RLS por sucursal: filas que el motor devuelve al rol de la sesión
+GET {{host}}/api/rls
+
+### RLS: probar un alta en otra sucursal (el BLOCK la rechaza; se revierte)
+POST {{host}}/api/rls/prueba
+Content-Type: application/json
+
+{
+  "sucursalId": 2,
+  "monto": 10.00
+}

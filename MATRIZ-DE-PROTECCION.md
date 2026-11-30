@@ -20,10 +20,12 @@ Cada sujeto es un **principal de base** con su rol. La aplicación nunca decide 
 | **S** | Supervisor | `supervisor_luis` | `rol_supervisor` | Supervisa la operación de caja; mismas lecturas que el cajero. |
 | **R** | Riesgos | `riesgos_maria` | `rol_riesgos` | Analiza fraude y riesgo crediticio; único con datos reales y descifrado. |
 | **A** | Auditor | `auditor_sofia` | `rol_auditor` | Auditoría interna: lee todo, no opera ni administra. |
-| **D** | DBA | `dba_admin` | `db_owner` | Administra el esquema, las máscaras, los permisos y las claves. |
-| **PA** | Proceso de la aplicación | conexión `sysadmin` | — | Autentica, firma transacciones y cifra tarjetas; suplanta a los anteriores. |
+| **D** | DBA | `dba_admin` | sin rol fijo (no es `db_owner`) | Administra el esquema, las máscaras, los permisos y las claves. |
+| **PA** | Proceso de la aplicación | `app_bancoandino` | — | Autentica, firma transacciones y cifra tarjetas; suplanta a los anteriores. |
 
 **Derecho *switch* (dominios como objetos, §1.8.4).** `PA` no necesita leer las tablas: necesita **cambiar de dominio** hacia `C`, `S`, `R`, `A` y `D` (`IMPERSONATE`) para que cada consulta se ejecute con los derechos del usuario. Es el derecho `switch` del modelo y se analiza en la sección 10.
+
+**Mapeo por sucursal (`21_rls.sql`).** `dbo.SucursalUsuario` asigna un principal de base a una sucursal: `cajero_ana` → La Paz (1), `supervisor_luis` → Santa Cruz (2). `riesgos_maria` y `auditor_sofia` no tienen fila, y esa ausencia significa “sin restricción”: ven las tres. La función `fn_SucursalVisible` compara la sucursal de la fila con la del mapeo de `USER_NAME()`; el resultado lo aplican `FILTER` (lectura) y `BLOCK` (alta). `dba_admin` no tiene `SELECT`, así que no evalúa filas.
 
 ---
 
@@ -33,6 +35,7 @@ Cada sujeto es un **principal de base** con su rol. La aplicación nunca decide 
 | --- | --- | --- | --- |
 | **CL** | `dbo.Clientes` | CI, nombre, email, teléfono, tarjeta, saldo | Fuga de PII y de datos de tarjeta. |
 | **TX** | `dbo.Transacciones` | Montos, fechas, cuenta origen y destino | Alteración o repudio de operaciones. |
+| **MV** | `dbo.MovimientosSucursal` | Sucursal, cliente, tipo, monto y fecha | Lectura o alta en una sucursal ajena (RLS). |
 | **EM** | `dbo.Empleados` | CI, cargo, salario, email corporativo | Divulgación de salarios entre áreas. |
 | **UA** | `dbo.UsuariosApp` | Usuario, sal + hash, rol, estado de bloqueo | Suplantación de cuentas de la consola. |
 | **TC** | `dbo.TarjetasCifradas` | Número y CVV cifrados con AES-256; últimos 4 visibles | Descifrado no autorizado del dato completo. |
@@ -74,24 +77,25 @@ Convenciones de las tablas siguientes:
 5. **DBA:** administra estructura, máscaras, permisos y claves, pero **no lee el contenido** de los datos de negocio (separación de funciones).
 6. **Proceso de la aplicación:** autentica, firma y cifra; **no** consulta datos de negocio por su cuenta, sino que suplanta al usuario de base.
 7. **Auditoría:** ningún sujeto humano escribe ni borra el registro; lo escribe el motor y nadie puede editarlo.
-8. **Escrituras de negocio:** nadie tiene `UPDATE` ni `DELETE` directo sobre `Clientes`, `Transacciones` o `Empleados`. El único `INSERT` directo es el alta: `rol_cajero` en `Clientes` y `rol_supervisor` en `Empleados` (`19_altas.sql`), ejecutado tras `EXECUTE AS USER`; las altas de tarjeta y la firma pasan por procedimientos (`X`).
+8. **Escrituras de negocio:** nadie tiene `UPDATE` ni `DELETE` directo sobre `Clientes`, `Transacciones` o `Empleados`. Los `INSERT` directos son el alta: `rol_cajero` en `Clientes` y `rol_supervisor` en `Empleados` (`19_altas.sql`), y el movimiento del cajero en `MovimientosSucursal` (`21_rls.sql`), todos tras `EXECUTE AS USER`; las altas de tarjeta y la firma pasan por procedimientos (`X`).
+9. **Aislamiento por sucursal:** `PoliticaSucursal` (`21_rls.sql`) aplica `FILTER` al leer y `BLOCK AFTER INSERT` al escribir sobre `MovimientosSucursal`. El mapeo `SucursalUsuario` asigna `cajero_ana` a La Paz y `supervisor_luis` a Santa Cruz; `riesgos` y `auditor` no tienen fila y ven las tres; el DBA no recibe `SELECT`. La aplicación no filtra por sucursal: lo hace el motor.
 
 ---
 
 ## 5. Matriz implementada (estado actual del motor)
 
-Lo que SQL Server concede **hoy**, tal como queda configurado por `01_esquema.sql`, `05_firma_transacciones.sql` y `06_cifrado_columnas.sql`.
+Lo que SQL Server concede **hoy**, tal como queda configurado por `01_esquema.sql`, `05_firma_transacciones.sql`, `06_cifrado_columnas.sql` y `21_rls.sql`.
 
-| Sujeto | CL | TX | EM | UA | TC | TF | RA | KC | MS |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `—` | `C` | `—` |
-| **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L†` | `—` | `—` |
-| **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `L` |
-| **PA** Aplicación | `—` | `—` | `—` | `L,E` | `X(g)` | `L, X(f)` | `L†` | `—` | `L` |
+| Sujeto | CL | TX | EM | UA | TC | TF | MV (RLS) | RA | KC | MS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `L (La Paz), E` | `—` | `—` | `—` |
+| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `L (Santa Cruz)` | `—` | `—` | `—` |
+| **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `L (todas)` | `—` | `C` | `—` |
+| **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L (todas)` | `L†` | `—` | `—` |
+| **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `—` | `L` |
+| **PA** Aplicación | `—` | `—` | `—` | `L,E` | `X(g)` | `L, X(f)` | `—` | `L†` | `—` | `L` |
 
-**Lectura de la tabla.** Las seis filas están acotadas: ninguna tiene `UPDATE` ni `DELETE` sobre datos de negocio; el único `E` es el `INSERT` de alta de clientes (cajero) y empleados (supervisor). `D` conserva solo `VIEW DEFINITION` (`MS L`) y `EXECUTE` sobre alterar/restaurar; no lee datos ni abre claves. `PA` no lee `CL`, `TX` ni `EM`: suplanta al usuario y el motor decide. La auditoría se lee con un procedimiento firmado (`†`), no con `SELECT` directo sobre el archivo.
+**Lectura de la tabla.** Las seis filas están acotadas: ninguna tiene `UPDATE` ni `DELETE` sobre datos de negocio; los `E` son los `INSERT` de alta de clientes (cajero) y empleados (supervisor), más el movimiento del cajero en su propia sucursal. El `E` de `MV` no es libre: el `BLOCK` de la política rechaza cualquier alta fuera de la sucursal mapeada. `D` conserva solo `VIEW DEFINITION` (`MS L`) y `EXECUTE` sobre alterar/restaurar; no lee datos ni abre claves. `PA` no lee `CL`, `TX` ni `EM`: suplanta al usuario y el motor decide. La auditoría se lee con un procedimiento firmado (`†`), no con `SELECT` directo sobre el archivo.
 
 Las secciones 6 a 10 conservan el diseño y su justificación; la 11 contrasta celda por celda y la 16 registra el cierre de brechas.
 
@@ -101,16 +105,16 @@ Las secciones 6 a 10 conservan el diseño y su justificación; la 11 contrasta c
 
 Diseño al que debe converger la implementación. Las celdas de **D** y **PA** son las que cambian respecto de la sección 5.
 
-| Sujeto | CL | TX | EM | UA | TC | TF | RA | KC | MS |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `—` | `—` | `—` |
-| **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `—` | `C` | `—` |
-| **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L` | `—` | `L` |
-| **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `L` |
-| **PA** Aplicación | `—` | `—` | `—` | `L, E` | `X(g)` | `L, X(f)` | `L†` | `—` | `L` |
+| Sujeto | CL | TX | EM | UA | TC | TF | MV (RLS) | RA | KC | MS |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **C** Cajero | `L*, E (alta)` | `L` | `L* (sin Salario)` | `—` | `L, X(d)` | `L` | `L, E (solo su sucursal)` | `—` | `—` | `—` |
+| **S** Supervisor | `L* (sin NumeroTarjeta)` | `L` | `L (sin Salario), E (alta)` | `—` | `L, X(d)` | `L` | `L (Santa Cruz)` | `—` | `—` | `—` |
+| **R** Riesgos | `L` | `L` | `L` | `—` | `L, X(d)` | `L` | `L (todas)` | `—` | `C` | `—` |
+| **A** Auditor | `L*` | `L` | `L*` | `—` | `L, X(d)` | `L` | `L (todas)` | `L` | `—` | `L` |
+| **D** DBA | `—` | `—` | `—` | `—` | `—` | `X(a)` | `—` | `—` | `—` | `L` |
+| **PA** Aplicación | `—` | `—` | `—` | `L, E` | `X(g)` | `L, X(f)` | `—` | `L†` | `—` | `L` |
 
-**Ajuste tras el cierre:** el diseño inicial daba a `D` `C` sobre los datos y a `PA` `X` sobre la auditoría; la implementación quedó **más restrictiva**: `D` administra por procedimientos (`EXECUTE`) y no recibe `CONTROL`; `PA` lee la auditoría con `EXECUTE` sobre `usp_LeerAuditoria` (`L†`). `D` no tiene `X(d)` ni `CONTROL` sobre `SK_Tarjetas`.
+**Ajuste tras el cierre:** el diseño inicial daba a `D` `C` sobre los datos y a `PA` `X` sobre la auditoría; la implementación quedó **más restrictiva**: `D` administra por procedimientos (`EXECUTE`) y no recibe `CONTROL`; `PA` lee la auditoría con `EXECUTE` sobre `usp_LeerAuditoria` (`L†`). `D` no tiene `X(d)` ni `CONTROL` sobre `SK_Tarjetas`. `MV` se agrega en `21_rls.sql` con el mismo criterio: el cajero recibe `E` porque da de alta movimientos, pero `BLOCK` lo limita a su sucursal, y el DBA sigue sin lectura.
 
 **Derecho *switch*:** `PA` conserva `IMPERSONATE` sobre los cinco usuarios de base (no se modela como columna para no duplicar las filas). Es el único derecho que necesita para que el motor aplique la fila del sujeto suplantado.
 
@@ -128,12 +132,14 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 - **UA `—`** — No administra cuentas de la consola.
 - **TC `L, X(d)`** — Ve los últimos 4 dígitos y el criptograma; ejecuta `usp_DescifrarTarjeta` porque la consola se lo ofrece, pero el motor le niega abrir `SK_Tarjetas`. `X` sobre la operación **no** otorga derecho sobre la clave.
 - **TF `L`** — Verifica firma e integridad de una transacción; no la altera ni la restaura.
+- **MV `L, E` (solo su sucursal)** — Registra movimientos de caja, pero únicamente en La Paz: el `FILTER` recorta la lectura y el `BLOCK` rechaza el alta en otra sucursal. No es un `E` libre; el alcance lo fija el mapeo `SucursalUsuario` y lo aplica el motor.
 - **RA, KC, MS `—`** — No lee la bitácora, no abre claves y no administra metadatos.
 
 ### Supervisor (S)
 
 - **CL `L* (sin NumeroTarjeta)`, TX `L`, TC `L, X(d)`, TF `L`** — Las mismas necesidades operativas que el cajero: supervisa la caja, no la reemplaza. No se le agregó ningún derecho por jerarquía. La columna de tarjeta se le niega por columna: no la ve ni enmascarada.
 - **EM `L (sin Salario)`, `E` (alta)** — Da de alta empleados y necesita identificarlos sin ver el sueldo: `19_altas.sql` concede `SELECT` sobre las columnas de atención, `INSERT` sobre la tabla y `DENY SELECT (Salario)`. El `DENY` por columna sobrevive a un `GRANT` de tabla futuro.
+- **MV `L` (Santa Cruz)** — Supervisa los movimientos de su sucursal y no da de alta: no tiene `INSERT` sobre la tabla. El `FILTER` le muestra solo las filas de Santa Cruz.
 - **UA, RA, KC, MS `—`** — Igual que el cajero.
 
 ### Riesgos (R)
@@ -144,6 +150,7 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 - **TC `L, X(d)`** — Descifra tarjeta y CVV para una investigación concreta. La lectura sola no alcanza: el descifrado es una operación aparte.
 - **TF `L`** — Verifica que el documento no haya sido alterado.
 - **KC `C`** — `CONTROL` sobre `CertColumnas` y `SK_Tarjetas` es lo que **realmente** permite descifrar. Es el único sujeto con ese control; sin él, `X(d)` falla.
+- **MV `L` (todas)** — El análisis de fraude cruza sucursales: no tiene fila en `SucursalUsuario`, así que el predicado le devuelve las tres. No inserta.
 - **UA, RA, MS `—`** — No administra cuentas ni la bitácora.
 
 ### Auditor (A)
@@ -153,11 +160,12 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 - **TF `L`** — Revisa firmas e integridad sin poder alterar ni restaurar.
 - **RA `L`** — Lee la bitácora para auditar accesos; no la modifica ni la borra.
 - **MS `L`** — Revisa la ACL y las máscaras vigentes. B5 cerrada: `18_metadatos.sql` y la pantalla *Metadatos y ACL*.
+- **MV `L` (todas)** — Audita el registro completo de movimientos; sin mapeo ve las tres sucursales, y no puede escribir.
 - **UA, KC `—`** — No administra cuentas ni claves.
 
 ### DBA (D)
 
-- **CL, TX, EM, TC, KC, RA `—`** — No lee datos ni abre claves. Administra máscaras y permisos con `usp_AdminPermiso`/`usp_AdminMascara`, que corren como `dbo` (`EXECUTE AS OWNER`): el DBA tiene `EXECUTE`, no `CONTROL`.
+- **CL, TX, EM, TC, MV, KC, RA `—`** — No lee datos ni abre claves, tampoco los movimientos por sucursal: ve la política de RLS y el mapeo, no las filas. Administra máscaras y permisos con `usp_AdminPermiso`/`usp_AdminMascara`, que corren como `dbo` (`EXECUTE AS OWNER`): el DBA tiene `EXECUTE`, no `CONTROL`.
 - **TF `X(a)`** — Ejecuta alterar/restaurar, que existen solo para demostrar la detección de integridad.
 - **UA `—`** — La consola gestiona las cuentas con el login de aplicación; el DBA autoriza la operación por rol, pero no recibe `SELECT`/`UPDATE` directo sobre `UsuariosApp`.
 - **MS `L`** — `VIEW DEFINITION` le permite ver la definición de los objetos y la ACL, sin leer su contenido.
@@ -168,7 +176,7 @@ Se justifican las celdas no vacías de la **matriz objetivo**. Cada una responde
 - **TC `X(g)`** — Cifra al guardar una tarjeta. **No** tiene `X(d)`: el descifrado se ejecuta en el contexto del usuario, para que el motor aplique su permiso y no el de la aplicación.
 - **TF `X(f)`** — Firma en el contexto de la aplicación.
 - **MS `L`** — Lee el catálogo para el panel de administración.
-- **CL, TX, EM `—`** — No consulta datos de negocio por su cuenta: suplanta al usuario de base, que es quien tiene el permiso. Este `—` es lo que hace que la consola no pueda “saltarse” la matriz.
+- **CL, TX, EM, MV `—`** — No consulta datos de negocio por su cuenta: suplanta al usuario de base, que es quien tiene el permiso. Este `—` es lo que hace que la consola no pueda “saltarse” la matriz. En `MV` la suplantación es además lo que activa el `FILTER` y el `BLOCK`.
 - **RA `L†`** — Ejecuta `usp_LeerAuditoria`, firmado por `CertAuditoria`; no tiene `SELECT` sobre el archivo.
 - **KC `—`** — Las claves las abren los procedimientos dentro de su propio contexto (*ownership chaining*).
 
@@ -184,7 +192,8 @@ Casos del diseño en los que un derecho “razonable a primera vista” se negó
 4. **DBA sin `L` ni `C` sobre Clientes, Transacciones y Empleados.** Es el caso más incómodo y el más importante: administrar permisos no requiere leer el contenido. Si conservara `db_owner`, podría leer todo y la separación de funciones desaparecería.
 5. **Nadie con `E` ni `B` sobre la auditoría.** Si el DBA pudiera escribir o borrar el registro, podría ocultar sus propias acciones y la auditoría perdería valor probatorio.
 6. **`PA` sin `L` sobre datos de negocio.** Si la aplicación leyera las tablas con su propia cuenta, el `EXECUTE AS USER` sería decorativo: el motor nunca evaluaría los permisos del usuario.
-7. **Nadie con `UPDATE` ni `DELETE` sobre tablas de negocio.** Las escrituras de tarjeta y la firma pasan por `usp_GuardarTarjeta` y `usp_FirmarTransaccion`; el único `INSERT` directo es el alta de clientes (cajero) y empleados (supervisor) en `19_altas.sql`.
+7. **Nadie con `UPDATE` ni `DELETE` sobre tablas de negocio.** Las escrituras de tarjeta y la firma pasan por `usp_GuardarTarjeta` y `usp_FirmarTransaccion`; los `INSERT` directos son el alta de clientes (cajero) y empleados (supervisor) en `19_altas.sql`, y el movimiento del cajero en `21_rls.sql`.
+8. **Cajero sin movimientos fuera de su sucursal.** El `GRANT INSERT` sobre `MovimientosSucursal` no basta: el `BLOCK` de la política compara la sucursal destino con el mapeo del principal y rechaza el alta ajena. Sin `BLOCK`, el permiso de tabla habilitaría escribir en cualquier sucursal; el aislamiento no puede quedar en un `WHERE` de la aplicación.
 
 ---
 
@@ -194,6 +203,7 @@ La misma matriz, guardada “por columnas”. Es la forma en que SQL Server la a
 
 - **CL — Clientes:** Cajero (`L*, E` de alta), Supervisor (`L*`, sin `NumeroTarjeta`), Riesgos (`L`), Auditor (`L*`). DBA y `PA` sin acceso.
 - **TX — Transacciones:** Cajero (`L`), Supervisor (`L`), Riesgos (`L`), Auditor (`L`). DBA y `PA` sin acceso.
+- **MV — MovimientosSucursal:** Cajero (`L, E` en La Paz), Supervisor (`L` en Santa Cruz), Riesgos y Auditor (`L` en las tres). El `FILTER` recorta la lectura y el `BLOCK` limita el alta; DBA y `PA` sin acceso. El mapeo vive en `SucursalUsuario` (`21_rls.sql`).
 - **EM — Empleados:** Cajero (`L*`, sin `Salario`), Supervisor (`L` sin `Salario`, `E` de alta), Riesgos (`L`), Auditor (`L*`). DBA y `PA` sin acceso.
 - **UA — UsuariosApp:** `PA` (`L, E`). Ningún rol de negocio ni el DBA tienen acceso directo.
 - **TC — TarjetasCifradas:** Cajero (`L, X(d)`), Supervisor (`L, X(d)`), Riesgos (`L, X(d)`), Auditor (`L, X(d)`), `PA` (`X(g)`). DBA sin acceso.
@@ -210,11 +220,11 @@ La misma matriz, guardada “por columnas”. Es la forma en que SQL Server la a
 
 La misma matriz, guardada “por filas”. Es lo que la consola muestra en `/api/sesion`, que deriva los permisos efectivos con `fn_my_permissions` dentro del contexto del usuario.
 
-- **Cajero:** `{CL: L*, E (alta)}`, `{TX: L}`, `{EM: L*, sin Salario}`, `{TC: L, X(d)}`, `{TF: L}`.
-- **Supervisor:** `{CL: L*, sin NumeroTarjeta}`, `{TX: L}`, `{EM: L sin Salario, E (alta)}`, `{TC: L, X(d)}`, `{TF: L}`.
-- **Riesgos:** `{CL: L}`, `{TX: L}`, `{EM: L}`, `{TC: L, X(d)}`, `{TF: L}`, `{KC: C}`.
-- **Auditor:** `{CL: L*}`, `{TX: L}`, `{EM: L*}`, `{TC: L, X(d)}`, `{TF: L}`, `{RA: L}`, `{MS: L}`.
-- **DBA:** `{TF: X(a)}`, `{MS: L}`; sin `L`, `C`, `E` ni `B` sobre datos, claves o auditoría directa.
+- **Cajero:** `{CL: L*, E (alta)}`, `{TX: L}`, `{EM: L*, sin Salario}`, `{TC: L, X(d)}`, `{TF: L}`, `{MV: L, E (La Paz)}`.
+- **Supervisor:** `{CL: L*, sin NumeroTarjeta}`, `{TX: L}`, `{EM: L sin Salario, E (alta)}`, `{TC: L, X(d)}`, `{TF: L}`, `{MV: L (Santa Cruz)}`.
+- **Riesgos:** `{CL: L}`, `{TX: L}`, `{EM: L}`, `{TC: L, X(d)}`, `{TF: L}`, `{MV: L (todas)}`, `{KC: C}`.
+- **Auditor:** `{CL: L*}`, `{TX: L}`, `{EM: L*}`, `{TC: L, X(d)}`, `{TF: L}`, `{MV: L (todas)}`, `{RA: L}`, `{MS: L}`.
+- **DBA:** `{TF: X(a)}`, `{MS: L}`; sin `L`, `C`, `E` ni `B` sobre datos, claves, movimientos o auditoría directa.
 - **PA:** `{UA: L, E}`, `{TC: X(g)}`, `{TF: L, X(f)}`, `{RA: L†}`, `{MS: L}` + `switch` (`IMPERSONATE`) sobre `C`, `S`, `R`, `A`, `D`.
 
 **Ventaja concreta en este proyecto:** para dar de baja a un auditor o responder *“¿a qué accede esta persona?”*, la lista de capacidades se lee de una vez; en la consola es exactamente la pantalla de sesión. **Desventaja:** revocar un derecho suelto exige recorrer la lista del sujeto; en SQL Server se resuelve con roles, que son capacidades colectivas, y por eso la revocación real se hace sobre el rol (ACL) y no sobre la persona.
@@ -233,6 +243,9 @@ Qué hay en el motor para cada celda de la matriz objetivo. **Estado:** ✅ impl
 | C → EM `L*` sin `Salario` | `GRANT SELECT (EmpleadoID, Nombre, CI, Cargo, EmailCorporativo)` + `DENY SELECT (Salario)` | ✅ |
 | S → EM `L` sin `Salario`, `E` (alta) | `GRANT INSERT ON dbo.Empleados` + `GRANT SELECT` por columna + `DENY SELECT (Salario)` (`19_altas.sql`) | ✅ |
 | C → CL `E` (alta) | `GRANT INSERT ON dbo.Clientes` a `rol_cajero` (`19_altas.sql`) | ✅ |
+| C, S, R, A → MV `L` con RLS | `PoliticaSucursal` (`FILTER`) y mapeo `SucursalUsuario` (`21_rls.sql`); `SucursalID` en `MovimientosSucursal` | ✅ |
+| C → MV `E` solo en su sucursal | `GRANT INSERT` a `rol_cajero` + `BLOCK AFTER INSERT`; el alta en otra sucursal devuelve `403` (`21_rls.sql`) | ✅ |
+| D → MV `—` | Sin `GRANT SELECT`; `VIEW DEFINITION` le muestra la política, no las filas | ✅ |
 | R, A → EM `L` / `L*` | `GRANT SELECT` + máscaras; `A` sin `UNMASK` | ✅ |
 | C, S, R, A → TX `L` | `GRANT SELECT ON dbo.Transacciones` | ✅ |
 | C, S, R, A → TC `L` | `GRANT SELECT ON dbo.TarjetasCifradas` | ✅ |
@@ -289,9 +302,23 @@ SELECT * FROM fn_my_permissions('dbo.Clientes', 'OBJECT');
 SELECT * FROM fn_my_permissions('dbo.Empleados', 'OBJECT');  -- vacío: DENY
 SELECT * FROM dbo.Empleados;                                 -- Msg 229
 REVERT;
+
+-- RLS: la política y el mapeo por sucursal
+SELECT p.name, p.is_enabled, pr.predicate_type_desc, OBJECT_NAME(pr.target_object_id) AS tabla
+FROM sys.security_policies p
+JOIN sys.security_predicates pr ON pr.object_id = p.object_id
+WHERE p.name = 'PoliticaSucursal';
+SELECT * FROM dbo.SucursalUsuario;
+
+-- El cajero solo ve La Paz y el BLOCK rechaza el alta en Santa Cruz
+EXECUTE AS USER = 'cajero_ana';
+SELECT DISTINCT SucursalID FROM dbo.MovimientosSucursal;      -- solo 1
+INSERT INTO dbo.MovimientosSucursal (SucursalID, ClienteID, Tipo, Monto)
+VALUES (2, 1, 'Prueba', 1.00);                               -- Msg 33504 (BLOCK)
+REVERT;
 ```
 
-Comprobaciones que ya corren en `tests/BancoAndino.Tests/ApiTests.cs`:
+Comprobaciones que ya corren en `tests/BancoAndino.Tests/`:
 
 - `Cajero_ve_los_datos_pero_no_puede_descifrar_la_tarjeta` — `X(d)` sin `C` sobre la clave.
 - `Cajero_lee_empleados_pero_no_la_columna_salario` — `DENY` por columna, error 230.
@@ -304,6 +331,11 @@ Comprobaciones que ya corren en `tests/BancoAndino.Tests/ApiTests.cs`:
 - `La_firma_xmldsig_es_valida` — firma XML embebida, no solo un hash.
 - `La_cookie_de_sesion_es_httponly_y_autentica`, `El_logout_invalida_el_token` — sesión y revocación.
 - `La_base_esta_cifrada_con_TDE` y `Las_transacciones_firmadas_informan_firma_e_integridad` — objetos `KC` y `TF`.
+- `Cajero_solo_ve_los_movimientos_de_su_sucursal` y `Supervisor_solo_ve_los_movimientos_de_su_sucursal` — `FILTER` por mapeo (`MV`).
+- `Riesgos_ve_todas_las_sucursales` — sin fila en `SucursalUsuario`, ve las tres.
+- `Cajero_no_puede_insertar_en_otra_sucursal` y `Cajero_inserta_en_su_sucursal_pero_la_prueba_se_revierte` — `BLOCK` y reversión de la prueba (`MV`).
+- `Dba_ve_la_politica_pero_no_las_filas` — DBA sin `SELECT` sobre `MV`.
+- `La_respuesta_lleva_cabezales_de_seguridad` y `El_cuarto_intento_en_un_minuto_devuelve_429` — cabezales HTTP y límite del login.
 
 ---
 
@@ -343,13 +375,14 @@ Es el único sin `E` ni `B` para ningún sujeto: lo escribe el motor. Si el DBA 
 | `app/sql/18_metadatos.sql` | `VIEW DEFINITION` para `rol_auditor` y verificación en su contexto (B5). |
 | `app/sql/19_altas.sql` | `INSERT` de alta para `rol_cajero` (`Clientes`) y `rol_supervisor` (`Empleados`, con `SELECT` sin `Salario`). |
 | `app/sql/20_catalogos.sql` | Catálogos de la consola (tipos, tablas, máscaras, permisos, formularios y XML de ejemplo) como datos en el motor. |
+| `app/sql/21_rls.sql` | `MV` y la política `PoliticaSucursal`: `FILTER` + `BLOCK`, tablas `Sucursales`/`SucursalUsuario` y permisos por rol. |
 | `pki/crear-pki.ps1` + `pki/crear-cmk.ps1` | CA raíz y certificado de firma XMLDSig; certificado CMK de Always Encrypted. |
 | `tools/AeSetup` | Genera la CEK, registra CMK/CEK y siembra `ClientesAE` con el driver. |
 | `tools/verificar-restauracion-otra-instancia.sh` | Restauración verificada en un contenedor limpio con SMK propia. |
 | `tools/verificar-ci-local.sh` | Réplica local del workflow de CI sobre un contenedor limpio. |
-| `app/Program.cs` | `PA`, `IMPERSONATE`, PBKDF2, cookie `HttpOnly`, TLS, CSRF, XMLDSig con cadena de CA y los controles de rol como defensa en profundidad. |
-| `app/wwwroot/app.js` | Menú filtrado por rol, inferencia DDM, SQLi, auditoría con denegados, metadatos, Always Encrypted y XMLDSig. |
-| `tests/BancoAndino.Tests/ApiTests.cs` (25) + `LimitacionesTests.cs` (5) + `AltasTests.cs` (2) | 32 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría, catálogos y demostraciones. |
+| `app/Program.cs` | `PA`, `IMPERSONATE`, PBKDF2, cookie `HttpOnly`, TLS, CSRF, XMLDSig con cadena de CA, cabezales de seguridad, límite del login y `/api/rls` con la prueba de `BLOCK`. |
+| `app/wwwroot/app.js` | Menú filtrado por rol, inferencia DDM, SQLi, auditoría con denegados, metadatos, Always Encrypted, XMLDSig y la pantalla *Aislamiento RLS*. |
+| `tests/BancoAndino.Tests/ApiTests.cs` (25) + `LimitacionesTests.cs` (5) + `AltasTests.cs` (2) + `RlsTests.cs` (6) + `SeguridadTests.cs` (2) | 40 pruebas de la matriz, sesión persistente, metadatos, Always Encrypted, auditoría, catálogos, RLS por sucursal, cabezales y `429` del login. |
 
 **Mantenimiento:** todo cambio de permiso, máscara o rol debe actualizar la sección 5 y la fila correspondiente de la sección 11 en el mismo commit. Si el cambio altera el diseño, se actualiza también la sección 6.
 
@@ -376,4 +409,4 @@ La matriz implementada (§5) es la que el motor concede hoy; §6 conserva la int
 | Sesiones en memoria del proceso | **Cerrada** | `dbo.SesionesApp` guarda el SHA-256 del token; caducidad deslizante/absoluta y revocación las aplica el motor. `La_sesion_sobrevive_a_otro_proceso_de_la_aplicacion`, `La_revocacion_global_alcanza_a_otras_sesiones_y_procesos`. |
 | Certificado XMLDSig efímero | **Cerrada (CA local)** | `pki/crear-pki.ps1` emite el certificado desde una CA raíz; la app valida con `X509Chain` y `CustomRootTrust`. `La_firma_xmldsig_se_valida_contra_la_raiz_de_la_CA`. |
 | Restauración solo en la misma instancia | **Cerrada** | `tools/verificar-restauracion-otra-instancia.sh`: contenedor limpio, SMK propia, certificado importado, `ENCRYPTED`, AES 256, `DBCC CHECKDB`, conteos y firmas. |
-| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre las 32 pruebas; la última corrida registrada dio 32/32 (29/11/2026). La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |
+| CI sin corridas | **Validado localmente** | `tools/verificar-ci-local.sh` aplica la misma secuencia del workflow sobre un contenedor limpio y corre las 40 pruebas; la última corrida en contenedor es anterior a RLS, así que falta repetirla. La corrida remota sigue dependiendo de la facturación de la cuenta de GitHub. |
